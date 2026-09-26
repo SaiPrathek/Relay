@@ -31,6 +31,8 @@ final class AppModel: ObservableObject {
     /// The vision model is reading.
     @Published private(set) var reading = false
     @Published private(set) var lastReadAt: Date?
+    /// When the watched window's pixels last changed (published at most once a second).
+    @Published private(set) var lastScreenChangeAt: Date?
     @Published private(set) var lastReadSource: ReadSource?
     @Published private(set) var lastTextDuration: TimeInterval?
     @Published private(set) var fieldsLocated = 0
@@ -67,6 +69,9 @@ final class AppModel: ObservableObject {
     private var streamRestarts = 0
     private var framesChanged = 0
     private var loggedSettles = 0
+    /// Changed frames since the last switch, to check the window keeps drawing while covered.
+    private var framesSinceSwitch = 0
+    private var lastSwitchAt = Date()
 
     var isRecording: Bool { target != nil }
     var monitoring: Bool { attention.monitoring }
@@ -98,6 +103,7 @@ final class AppModel: ObservableObject {
         gate.reset()
         latest = nil
         lastReadAt = nil
+        lastScreenChangeAt = nil
         lastReadSource = nil
         problem = nil
         sessions.begin(app: target!.appName, window: target!.displayName, participant: study.participant,
@@ -182,7 +188,9 @@ final class AppModel: ObservableObject {
     private func received(_ frame: WindowStream.Frame) {
         guard target != nil else { return }
         latest = frame
+        if lastScreenChangeAt.map({ frame.at.timeIntervalSince($0) >= 1 }) ?? true { lastScreenChangeAt = frame.at }
         framesChanged += 1
+        framesSinceSwitch += 1
         trigger.frameChanged(dirty: frame.dirty, resized: frame.resized, now: frame.at)
         if frame.resized, let size = target.flatMap({ WatchTarget.currentFrame(of: $0.windowID) })?.size {
             stream?.update(size: size, fps: settings.sampleRate)
@@ -418,6 +426,13 @@ final class AppModel: ObservableObject {
     }
 
     private func apply(_ change: AttentionChange, cause: String) {
+        let now = Date()
+        let phase: String
+        if case .leftScreen = change { phase = "here" } else { phase = "away" }
+        Diagnostics.log(String(format: "%@ for %.0f s: %d changed frames%@", phase, now.timeIntervalSince(lastSwitchAt),
+                               framesSinceSwitch, settings.keepWindowLive ? "" : " (window fully covered)"))
+        framesSinceSwitch = 0
+        lastSwitchAt = now
         switch change {
         case .leftScreen:
             setRecap(nil)

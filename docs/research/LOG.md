@@ -285,3 +285,31 @@ The user also wanted changes to be saved and exported.
 - Ask the model for short values.
 
 **For the paper.** A limitations and generality discussion: dashboard-like pages with short, fixed-position facts suit the fast path, while conversational or streaming interfaces need the model path or a different summary strategy.
+
+## I-18 · The watched window froze while the user was away (2026-09-26)
+
+**Problem.** Reported by the user: in away mode, "last checked" only kept counting up, and changes did not appear. Relay's large view completely covers the watched window, and Chrome and Electron apps (the Claude desktop app) stop drawing a window they consider hidden. Relay was therefore watching a frozen picture: exactly the risk noted in I-13.
+
+**Evidence.**
+- **The user's own session, Claude app:** during a 30 s away period no changed frames arrived at all, although the window had been changing every second. On return, 35% of the window changed at once.
+- **Controlled comparison, flights dashboard in Chrome** (the away toggle was scripted through a developer-only notification):
+
+| Condition | Changed frames while here | Changed frames while away |
+|---|---|---|
+| Window fully covered | 18 in 36 s | **1 in 30 s** |
+| 3-point strip left uncovered | 17 in 30 s | **13 in 30 s**; 40 in 51 s in a second run |
+
+- **With the strip, events while away** (events every 12 s): Boarding, Final call and Departed were each reported about 2 s after being scheduled. Each was committed from on-screen text in 0.16–0.18 s. The rest of the delay is the settle time, two agreeing reads and the frame interval.
+
+**Outcome.**
+- The large view leaves a 3-point strip of the watched window uncovered. This is on by default, with a switch in Settings.
+- The footer now says "● Watching live · screen changed N s ago · last update read N s ago from on-screen text". The old "last checked" label suggested polling and looked broken whenever the page was simply quiet.
+
+**Test pitfalls found on the way** (worth a sentence in the method section):
+- `open` drops the query string of `file://` links, so the scenario never started. Open the page through Chrome instead.
+- `--watch "SkyPort"` matched an old dashboard window. Pages now accept `?tag=` to make their window title unique.
+
+**For the paper.**
+- A key threat for any overlay that *replaces* a live view: the covered application may stop updating. The design must keep the source visible to the compositor.
+- A UX lesson: event-driven status needs different wording from polling status.
+- The end-to-end latency of about 2 s from event to update is a candidate headline number, to be measured properly in the evaluation.

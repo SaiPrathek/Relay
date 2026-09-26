@@ -82,6 +82,10 @@ final class Settings: ObservableObject {
     @Published var lookback: Lookback { didSet { defaults.set(lookback.seconds, forKey: "lookback") } }
     @Published var minImportance: Importance { didSet { defaults.set(minImportance.rawValue, forKey: "minImportance") } }
 
+    /// Leave a thin strip of the watched window uncovered while away, so browsers
+    /// keep drawing it (see docs/research/LOG.md I-18).
+    @Published var keepWindowLive: Bool { didSet { defaults.set(keepWindowLive, forKey: "keepWindowLive") } }
+
     static let sampleRates: [Double] = [0.2, 0.5, 1, 2, 4]
 
     var triggerConfig: FrameTrigger.Config {
@@ -106,6 +110,7 @@ final class Settings: ObservableObject {
         modelInterval = number("modelInterval", 30)
         heartbeat = number("heartbeat", 120)
         lookback = Lookback(seconds: number("lookback", 30))
+        keepWindowLive = d.object(forKey: "keepWindowLive") == nil ? true : d.bool(forKey: "keepWindowLive")
         minImportance = defaults.string(forKey: "minImportance").flatMap(Importance.init(rawValue:)) ?? .normal
         hasAPIKey = apiKey() != nil
     }

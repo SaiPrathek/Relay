@@ -26,6 +26,10 @@ const Scenario = (() => {
     while (box.children.length > 14) box.lastChild.remove();
   }
 
+  // ?tag=run7 adds the tag to the window title, so a test or study session can
+  // pick exactly this window (e.g. `open -a Relay --args --watch run7`).
+  if (params.get("tag")) document.title += ` · ${params.get("tag")}`;
+
   function start({ variants, setup, steps, noise, noiseEvery = 4 }) {
     let variant = params.get("variant") || "A";
     let stepSeconds = Number(params.get("step")) || 20;

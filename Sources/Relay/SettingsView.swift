@@ -100,10 +100,11 @@ struct SettingsView: View {
                     Text("Important and action only").tag(Importance.important)
                     Text("Action needed only").tag(Importance.action)
                 }
+                Toggle("Keep the window updating while away", isOn: $settings.keepWindowLive)
             } header: {
                 Text("Large view")
             } footer: {
-                Text("Every change is still saved in the session; these settings only filter the large view. Fields that changed within the window show what they were before.")
+                Text("Every change is still saved in the session; these settings only filter the large view. Fields that changed within the window show what they were before. Browsers and apps like Claude stop drawing a window that is completely covered, so the large view leaves a thin strip of it uncovered; turn this off only if the window keeps updating anyway.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 

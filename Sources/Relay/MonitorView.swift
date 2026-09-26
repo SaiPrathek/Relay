@@ -130,15 +130,19 @@ struct MonitorView: View {
     }
 
     private func footer(_ now: Date) -> String {
-        var parts: [String] = []
-        if let read = model.lastReadAt {
-            let ago = max(0, Int(now.timeIntervalSince(read)))
-            let how = model.lastReadSource == .text ? "on-screen text" : "model"
-            parts.append("Read \(ago < 2 ? "just now" : "\(ago) s ago") · \(how)")
+        func ago(_ date: Date) -> String {
+            let s = max(0, Int(now.timeIntervalSince(date)))
+            return s < 2 ? "just now" : s < 120 ? "\(s) s ago" : "\(s / 60) min ago"
         }
-        if model.reading { parts.append("model reading…") }
+        var parts = ["● Watching live"]
+        if let changed = model.lastScreenChangeAt { parts.append("screen changed \(ago(changed))") }
+        if model.reading {
+            parts.append("model reading…")
+        } else if let read = model.lastReadAt {
+            parts.append("last update read \(ago(read)) from \(model.lastReadSource == .text ? "on-screen text" : "the model")")
+        }
         if model.problem != nil { parts.append("⚠︎ see the Relay bar") }
-        parts.append(settings.backend == .local ? "Read on this Mac, not verified" : "Read by Claude, not verified")
+        parts.append(settings.backend == .local ? "on this Mac, not verified" : "by Claude, not verified")
         return parts.joined(separator: "  ·  ")
     }
 }
