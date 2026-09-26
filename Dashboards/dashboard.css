@@ -1,0 +1,63 @@
+/* Deliberately dense "original page" styling for the simulated dashboards. */
+:root {
+  --bg: #eef1f5;
+  --panel: #ffffff;
+  --ink: #1d2433;
+  --muted: #6b7486;
+  --line: #dde2ea;
+  --brand: #1f4fa3;
+  --warn: #c7811a;
+  --bad: #c2412d;
+  --good: #2c8a4b;
+  font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: var(--ink);
+  background: var(--bg);
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding-bottom: 56px; }
+a { color: var(--brand); text-decoration: none; }
+.topbar {
+  display: flex; align-items: center; gap: 18px; padding: 0 18px; height: 50px;
+  background: var(--brand); color: #fff; font-size: 13px;
+}
+.topbar strong { font-size: 17px; letter-spacing: -0.3px; margin-right: 12px; }
+.topbar nav { display: flex; gap: 14px; opacity: 0.9; flex-wrap: wrap; }
+.topbar nav a { color: #fff; }
+.topbar .spacer { flex: 1; }
+.clock { font-variant-numeric: tabular-nums; opacity: 0.9; }
+.banner {
+  background: #fff6de; border-bottom: 1px solid #f1dfa8; padding: 7px 18px; font-size: 12px; color: #775c12;
+}
+.layout { display: grid; grid-template-columns: 1fr 300px; gap: 14px; padding: 14px 18px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin-bottom: 14px; }
+.panel h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--muted); margin: 0 0 10px; }
+table { width: 100%; border-collapse: collapse; font-size: 12px; }
+th { text-align: left; color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--line); padding: 5px 6px; }
+td { border-bottom: 1px solid #eef1f5; padding: 5px 6px; font-variant-numeric: tabular-nums; }
+tr.mine td { background: #eaf1ff; font-weight: 600; }
+.tag { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 11px; background: #eef1f5; }
+.tag.warn { background: #fdf0d9; color: var(--warn); }
+.tag.bad { background: #fbe4df; color: var(--bad); }
+.tag.good { background: #e1f3e6; color: var(--good); }
+.ad {
+  background: repeating-linear-gradient(45deg, #f6f7fa, #f6f7fa 8px, #eff1f5 8px, #eff1f5 16px);
+  border: 1px dashed #cfd5df; border-radius: 8px; padding: 18px; text-align: center; color: #8b93a3; margin-bottom: 14px;
+}
+.muted { color: var(--muted); }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.feed div { padding: 6px 0; border-bottom: 1px solid #eef1f5; font-size: 12px; }
+.feed time { color: var(--muted); margin-right: 6px; font-variant-numeric: tabular-nums; }
+.flash { animation: flash 1.2s ease-out; }
+@keyframes flash { from { background: #fff1b8; } to { background: transparent; } }
+footer.fine { padding: 10px 18px; color: #9aa2b1; font-size: 11px; }
+
+/* Researcher controls. Kept small and grey so they read as part of the page chrome. */
+.scenario {
+  position: fixed; left: 0; right: 0; bottom: 0; height: 44px; display: flex; align-items: center; gap: 10px;
+  padding: 0 14px; background: #2a3040; color: #cfd5e2; font-size: 12px; z-index: 10;
+}
+.scenario button, .scenario select, .scenario input {
+  font: inherit; background: #3a4256; color: #fff; border: 1px solid #4b546b; border-radius: 5px; padding: 3px 8px;
+}
+.scenario input { width: 52px; }
+.scenario .state { margin-left: auto; opacity: 0.8; }

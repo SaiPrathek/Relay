@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Relay demo dashboards</title>
+<style>
+  body { font: 15px/1.5 -apple-system, BlinkMacSystemFont, sans-serif; background: #f3f5f0; color: #1f2d24; margin: 0; }
+  main { max-width: 760px; margin: 60px auto; padding: 0 24px; }
+  h1 { font-size: 30px; letter-spacing: -0.6px; margin-bottom: 6px; }
+  p { color: #5d6b5b; }
+  .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin: 28px 0; }
+  a.card { display: block; background: #fff; border: 1px solid #dfe5d8; border-radius: 12px; padding: 18px; color: inherit; text-decoration: none; }
+  a.card:hover { border-color: #7f9a6a; }
+  a.card strong { display: block; font-size: 17px; margin-bottom: 4px; }
+  a.card span { font-size: 13px; color: #6b7a68; }
+  ol { color: #3d4a3b; padding-left: 20px; }
+  li { margin-bottom: 6px; }
+  code { background: #e8ede1; padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Relay demo dashboards</h1>
+  <p>Simulated, deliberately busy pages for trying Relay and for study sessions. Each runs a scripted scenario with matched variants A, B and C.</p>
+  <div class="cards">
+    <a class="card" href="flights.html"><strong>Flights</strong><span>Departures board with your flight’s delay, gate change and boarding.</span></a>
+    <a class="card" href="sports.html"><strong>Match centre</strong><span>Live match with goals, half time and the final result.</span></a>
+    <a class="card" href="markets.html"><strong>Markets</strong><span>Watchlist where your stock crosses an alert threshold.</span></a>
+  </div>
+  <ol>
+    <li>Open a dashboard in its own browser window.</li>
+    <li>In the Relay bar, click <b>Choose Window</b> and pick that window.</li>
+    <li>Press <b>Start</b> in the dark scenario strip at the bottom of the dashboard.</li>
+    <li>Press <b>Track</b> in Relay, then <b>Monitor</b> (or ⌥⇧R, or step away in Camera mode).</li>
+  </ol>
+  <p>URL options: <code>?variant=B&amp;step=20&amp;autostart=1</code>. <code>step</code> is the number of seconds between key events.</p>
+</main>
+</body>
+</html>

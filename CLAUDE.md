@@ -1,0 +1,6 @@
+# Relay: working notes for coding sessions
+
+- **Build and test:** `make test`, `make deploy` (test, install to /Applications, relaunch), `make read SHOTS=dir`. Only the Command Line Tools are installed (no Xcode), so views keep their state in `ObservableObject` classes instead of `@State`. Keep all tests in `Tests/RelayCoreTests/RelayCoreTests.swift`: a second test file makes the Swift Testing macro plugin fail to load.
+- **Research log:** this project feeds a research-paper-style report. Whenever a problem changes the design, a measurement settles a choice, or an approach is dropped, add an entry to `docs/research/LOG.md` using the template in `docs/research/README.md`, with measured numbers and their conditions. Keep `docs/research/ARCHITECTURE.md` current, and add paper angles or open questions to `docs/research/IDEAS.md`. Say when something was not verified.
+- **Diagnostics:** `~/Library/Application Support/Relay/diagnostics.log` records model and text reads with timings. Session data is in `…/Relay/Sessions/`. Read these yourself when checking behaviour; the user does not want to be asked to look at diagnostics.
+- **Permissions:** security settings (Screen Recording, Camera, Keychain, certificates) are changed by the user, never by a script.

@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MatchCentre · Live</title>
+<link rel="stylesheet" href="dashboard.css">
+<style>
+  .topbar { background: #0f5c3a; }
+  .score { display: flex; align-items: center; justify-content: center; gap: 28px; padding: 8px 0; }
+  .score .team { font-size: 20px; font-weight: 700; width: 200px; }
+  .score .team.away { text-align: right; }
+  .score .nums { font-size: 40px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .score .min { text-align: center; color: var(--muted); }
+  .bar { height: 8px; background: #e6ebf1; border-radius: 4px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: #0f5c3a; }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <strong>MatchCentre</strong>
+  <nav><a>Live</a><a>Fixtures</a><a>Results</a><a>Tables</a><a>Transfers</a><a>Fantasy</a><a>Podcasts</a><a>Shop</a></nav>
+  <span class="spacer"></span><span class="clock">--:--:--</span>
+</header>
+<div class="banner">Transfer window: 12 days left · Tickets for the cup semi-final on sale Friday</div>
+<div class="layout">
+  <section>
+    <div class="panel" id="score-panel">
+      <h2 id="competition">Premier Division · Matchday 14</h2>
+      <div class="score">
+        <div class="team" id="home">—</div>
+        <div><div class="nums" id="nums">0 — 0</div><div class="min" id="minute">Kick-off</div></div>
+        <div class="team away" id="away">—</div>
+      </div>
+    </div>
+    <div class="grid2">
+      <div class="panel">
+        <h2>Match stats</h2>
+        <table id="stats"></table>
+      </div>
+      <div class="panel"><h2>Live commentary</h2><div class="feed" id="commentary"></div></div>
+    </div>
+    <div class="panel">
+      <h2>League table</h2>
+      <table id="table"><thead><tr><th>#</th><th>Team</th><th>P</th><th>W</th><th>D</th><th>L</th><th>GD</th><th>Pts</th></tr></thead><tbody></tbody></table>
+    </div>
+  </section>
+  <aside>
+    <div class="ad">Bet responsibly · 18+<br><small>Advertisement</small></div>
+    <div class="panel"><h2>Other matches</h2><table id="others"></table></div>
+    <div class="panel"><h2>Top scorers</h2><div class="feed"><div>K. Osei · 11</div><div>A. Rivera · 9</div><div>L. Moreau · 8</div><div>M. Chen · 7</div></div></div>
+    <div class="ad">Official kit · new away shirt<br><small>Advertisement</small></div>
+  </aside>
+</div>
+<footer class="fine">Data provided for demonstration only. © MatchCentre</footer>
+<script src="dashboard.js"></script>
+<script>
+const { $, flash, feed } = Scenario;
+const variants = {
+  A: { home: "Northside", away: "Riverside", s1: "A. Rivera", s2: "M. Chen", s3: "J. Okafor" },
+  B: { home: "Eastbrook", away: "Hillcrest", s1: "T. Novak", s2: "R. Silva", s3: "D. Kim" },
+  C: { home: "Westport", away: "Lakeview", s1: "S. Haddad", s2: "P. Lindqvist", s3: "E. Mensah" },
+};
+let g = [0, 0], minute = 0, stats;
+const otherGames = [["City", "Rovers"], ["Albion", "United"], ["Harbour", "Athletic"], ["Wanderers", "County"], ["Forest", "Town"]]
+  .map(([h, a]) => ({ h, a, s: [0, 0] }));
+function drawScore(v) {
+  $("#home").textContent = v.home;
+  $("#away").textContent = v.away;
+  $("#nums").textContent = `${g[0]} — ${g[1]}`;
+  $("#minute").textContent = typeof minute === "number" ? `${minute}′` : minute;
+  document.title = `${v.home} ${g[0]}-${g[1]} ${v.away} · MatchCentre`;
+}
+function drawStats() {
+  $("#stats").innerHTML = Object.entries(stats).map(([k, [a, b]]) =>
+    `<tr><td>${a}</td><td style="width:60%"><div class="muted" style="text-align:center">${k}</div><div class="bar"><i style="width:${(100 * a) / Math.max(1, a + b)}%"></i></div></td><td style="text-align:right">${b}</td></tr>`).join("");
+}
+function drawOthers() {
+  $("#others").innerHTML = otherGames.map((o) => `<tr><td>${o.h}</td><td>${o.s[0]} – ${o.s[1]}</td><td>${o.a}</td></tr>`).join("");
+}
+function drawTable(v) {
+  const teams = [v.home, "City", "Albion", v.away, "Harbour", "Rovers", "Forest", "United", "County", "Town"];
+  $("#table tbody").innerHTML = teams.map((t, i) =>
+    `<tr class="${t === v.home || t === v.away ? "mine" : ""}"><td>${i + 1}</td><td>${t}</td><td>13</td><td>${9 - Math.floor(i / 1.5)}</td><td>${2 + (i % 3)}</td><td>${Math.floor(i / 1.3)}</td><td>${14 - 3 * i}</td><td>${29 - 3 * i}</td></tr>`).join("");
+}
+function event(v, text, changes) {
+  Object.assign(window, changes);
+  drawScore(v);
+  flash($("#score-panel"));
+  feed("#commentary", `<b>${text}</b>`);
+}
+Scenario.start({
+  variants,
+  setup(v) {
+    g = [0, 0]; minute = 12;
+    stats = { Possession: [52, 48], Shots: [4, 3], "Shots on target": [1, 1], Corners: [2, 1], Fouls: [3, 5] };
+    otherGames.forEach((o) => (o.s = [0, 0]));
+    $("#commentary").innerHTML = "";
+    feed("#commentary", "Kick-off. Both sides start at a high tempo.");
+    drawScore(v); drawStats(); drawOthers(); drawTable(v);
+  },
+  steps: [
+    (v) => { minute = 24; g = [1, 0]; event(v, `GOAL! ${v.home} 1 — 0. ${v.s1} finishes from the edge of the box.`); },
+    (v) => { minute = "Half time"; event(v, `Half time: ${v.home} 1 — 0 ${v.away}.`); },
+    (v) => { minute = 68; g = [1, 1]; event(v, `GOAL! ${v.away} equalise, 1 — 1. ${v.s2} heads in a corner.`); },
+    (v) => { minute = 81; event(v, `Yellow card for ${v.s3} (${v.away}).`); },
+    (v) => { minute = 89; g = [2, 1]; event(v, `GOAL! ${v.home} lead 2 — 1. Late winner from ${v.s1}.`); },
+    (v) => { minute = "Full time"; event(v, `Full time: ${v.home} 2 — 1 ${v.away}.`); },
+  ],
+  noise(v) {
+    if (typeof minute === "number" && minute < 90) minute += 1;
+    drawScore(v);
+    const k = Object.keys(stats)[Math.floor(Math.random() * 5)];
+    stats[k][Math.random() < 0.5 ? 0 : 1] += 1;
+    if (k === "Possession") stats.Possession = [45 + Math.floor(Math.random() * 12), 0].map((x, i, a) => (i ? 100 - a[0] : x));
+    drawStats();
+    if (Math.random() < 0.25) {
+      const o = otherGames[Math.floor(Math.random() * otherGames.length)];
+      o.s[Math.random() < 0.5 ? 0 : 1] += 1;
+      drawOthers();
+    }
+    const lines = ["Long ball forward, cleared.", "Free kick in midfield.", "Shot blocked.", "Throw-in deep in the opposition half.", "Substitution warming up.", "Corner cleared at the near post."];
+    if (Math.random() < 0.5) feed("#commentary", lines[Math.floor(Math.random() * lines.length)]);
+  },
+  noiseEvery: 5,
+});
+</script>
+</body>
+</html>
