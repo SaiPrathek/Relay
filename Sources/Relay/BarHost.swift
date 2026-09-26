@@ -9,6 +9,8 @@ struct BarActions {
     /// Explains camera switching before the system permission prompt; calls back if the user agrees.
     var explainCamera: (@escaping () -> Void) -> Void
     var focusStarted: () -> Void
+    /// Gives the keyboard back to the app the user was using.
+    var focusEnded: () -> Void
     var openDashboards: () -> Void
     var openStudy: () -> Void
     var openHistory: () -> Void
@@ -29,9 +31,14 @@ struct BarHost: View {
             ControlBar(state: state(now: context.date), actions: barActions) {
                 DragHandle()
             } focusField: {
+                // Suggestions are only worked out while the field is open.
                 FocusField(text: Binding(get: { focus.text }, set: { focus.typed($0) }),
-                           suggestions: focus.suggestions(from: model.screenLines),
-                           onAccept: { focus.accept($0) }, onSave: save, onCancel: { focus.editing = false })
+                           suggestions: focus.editing ? focus.suggestions(from: model.screenLines) : [],
+                           onAccept: { focus.accept($0) }, onSave: save,
+                           onCancel: {
+                               focus.editing = false
+                               actions.focusEnded()
+                           })
             }
             .environment(\.textScale, settings.textScale)
         }
@@ -101,6 +108,8 @@ struct BarHost: View {
             model.study.log("text-entry", detail)
         }
         focus.editing = false
+        actions.focusEnded()
+        model.focusChanged()
     }
 
     static func fixLabel(_ fix: Problem.Fix) -> String {

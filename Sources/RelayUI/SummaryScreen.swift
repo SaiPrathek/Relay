@@ -21,7 +21,7 @@ public struct SummaryScreen<ExportMenu: View>: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 10) {
-                Image(systemName: "checkmark.circle.fill").font(.system(size: 26)).foregroundStyle(.green)
+                Image(systemName: "checkmark.circle.fill").scaledFont(26).foregroundStyle(.green)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Session saved").font(.title2.weight(.semibold))
                     Text("\(state.window) · \(state.app)").foregroundStyle(.secondary).lineLimit(1)

@@ -657,3 +657,68 @@ The user also wanted changes to be saved and exported.
 **For the paper.**
 - The system section can now describe the rolling history exactly as the abstract does.
 - The camera condition gives users the three things the control and privacy literature asks for: *visibility* (icon, countdown), *explanation* (the reason), and *recourse* (undo and pause).
+
+## I-29 · User-facing fixes from the UI audit (2026-09-26, partial)
+
+**Done.**
+- **The away view is honest about its state:**
+  - a large orange "Not updating: …" banner, and an orange footer, when reading has failed or the screen changed but nothing has been read for 1.5 full-check intervals;
+  - a "Last change · 1 h ago" label when nothing new happened;
+  - "N new", meaning unseen since you stepped away;
+  - an empty state that says what the filter hides;
+  - "+N earlier" (the list is capped at 20) and "+N more facts" (at most 6 tiles, changed ones first).
+- **Glance sizes are capped to fit the window:** the main change at most 1/5 of its height, body text at most 1/12. The badge and age use the glance caption size.
+- **Notifications:** needs-action changes while away post a macOS notification and a VoiceOver announcement. The Settings option can also include important changes, or turn them off.
+- **Recap:**
+  - built live from the timeline, so a change read after you return still appears, with "Still reading…" while a read is running;
+  - scrolls instead of running off screen;
+  - has a close button;
+  - is placed on the screen showing most of the window;
+  - closes itself after 6 s when there is nothing to say.
+- **Overlays:**
+  - no longer on every Space, and hidden when the watched window is on another one;
+  - ordered just above the watched window rather than over every app;
+  - the away view's content is released while hidden.
+- **Bar and Focus field:**
+  - the bar is kept on screen when it grows;
+  - a long Focus is truncated;
+  - the Focus field gets the cursor when it opens, and Save and Cancel give the keyboard back to the previous app;
+  - suggestions are computed only while editing;
+  - a saved Focus triggers a model check.
+- **Accessibility:**
+  - a Save action on every change row;
+  - an explicit "I'm back" label;
+  - higher-contrast group fills;
+  - darker orange text in light mode, to meet WCAG AA;
+  - the text-size setting applies to every RelayUI screen (`scaledFont`).
+- **First-run guide:** three steps with a live check that reading works (Ollama or an API key).
+- **Correctness:**
+  - cached date formatters;
+  - History reads saved items from disk only when bookmarks change, and reuses `ChangeRow`;
+  - the sample rate applies mid-session;
+  - a failed hotkey registration is reported;
+  - the scripted toggle hook works only with `--dev`;
+  - abandoned sessions are closed on launch;
+  - session ids carry milliseconds;
+  - exports fail loudly instead of writing empty files;
+  - Keychain results are checked.
+- **Evidence:** 93 tests pass; 58 renders, including the stale, filtered and onboarding states.
+- **Not verified live:**
+  - the notifications;
+  - ordering relative to the target window;
+  - the Focus field's keyboard handling;
+  - hiding on other Spaces.
+
+**Still open.**
+- **Phase D:**
+  - an undo for Stop;
+  - moving Settings and History into RelayUI;
+  - the hotkey label for non-QWERTY layouts.
+- **Phase E, study readiness:**
+  - dashboard event times sent to the study log;
+  - a baseline mode;
+  - measures anchored to scenario events;
+  - probe scoring;
+  - the trust items in the console;
+  - balance at 12 participants;
+  - protocol and README corrections.

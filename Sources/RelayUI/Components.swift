@@ -15,7 +15,7 @@ public struct ImportanceBadge: View {
         Label(importance.label.uppercased(), systemImage: style.symbol)
             .font(.system(size: size, weight: .bold))
             .tracking(0.5)
-            .foregroundStyle(importance == .normal ? Color.secondary : style.color)
+            .foregroundStyle(importance == .normal ? Color.secondary : importance == .important ? Theme.importantText : style.color)
             .padding(.horizontal, 8).padding(.vertical, 3)
             .background(Capsule().fill(style.color.opacity(importance == .normal ? 0.12 : 0.15)))
             .accessibilityElement(children: .ignore)
@@ -80,13 +80,13 @@ public struct ChangeRow: View {
             }
             Spacer(minLength: 8)
             if item.recovered {
-                Text("BEFORE START").font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary)
+                Text("BEFORE START").scaledFont(9, weight: .bold).foregroundStyle(.secondary)
                     .padding(.horizontal, 5).padding(.vertical, 1)
                     .background(Capsule().strokeBorder(Theme.separator))
                     .help("Recovered from the 30 seconds before you started tracking")
             }
             if item.isNew {
-                Text("NEW").font(.system(size: 10, weight: .bold)).foregroundStyle(Color.accentColor)
+                Text("NEW").scaledFont(10, weight: .bold).foregroundStyle(Color.accentColor)
             }
             Text(item.time).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
             BookmarkButton(on: item.bookmarked) { onBookmark(item.id) }
@@ -94,6 +94,8 @@ public struct ChangeRow: View {
         .padding(.vertical, 6)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(item.spoken)
+        // The star is inside the combined element, so saving is offered as an action.
+        .accessibilityAction(named: item.bookmarked ? "Remove from saved" : "Save change") { onBookmark(item.id) }
     }
 }
 
@@ -109,7 +111,7 @@ public struct FieldTile: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(field.label.uppercased()).font(.system(size: 11, weight: .semibold)).tracking(0.8).foregroundStyle(.secondary)
+            Text(field.label.uppercased()).scaledFont(11, weight: .semibold).tracking(0.8).foregroundStyle(.secondary)
             Text(field.value).font(.system(size: valueSize, weight: .medium)).lineLimit(2)
             if let before = field.before {
                 HStack(spacing: 4) {
@@ -119,7 +121,7 @@ public struct FieldTile: View {
                     Text(before.isEmpty ? "new" : before).strikethrough(!before.isEmpty)
                     if !before.isEmpty { Image(systemName: "arrow.right") }
                 }
-                .font(.system(size: 12))
+                .scaledFont(12)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
             }

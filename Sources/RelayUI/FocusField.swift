@@ -42,12 +42,12 @@ public struct FocusField: View {
             }
             if !suggestions.isEmpty {
                 HStack(spacing: 6) {
-                    Text("From the screen:").font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text("From the screen:").scaledFont(11).foregroundStyle(.secondary)
                     ForEach(Array(suggestions.prefix(3).enumerated()), id: \.offset) { index, suggestion in
                         Button { onAccept(suggestion) } label: {
                             HStack(spacing: 4) {
-                                Text(suggestion).font(.system(size: 12, weight: .medium))
-                                Text(index == 0 ? "⇥" : "⌥\(index + 1)").font(.system(size: 10)).foregroundStyle(.secondary)
+                                Text(suggestion).scaledFont(12, weight: .medium)
+                                Text(index == 0 ? "⇥" : "⌥\(index + 1)").scaledFont(10).foregroundStyle(.secondary)
                             }
                             .padding(.horizontal, 10).frame(minHeight: Theme.minTarget)
                             .background(Capsule().fill(index == 0 ? Color.accentColor.opacity(0.18) : Theme.groupFill))

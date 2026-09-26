@@ -188,6 +188,13 @@ final class WindowStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
 extension WatchTarget {
     /// The window's current frame, or nil when it no longer exists. Cheap enough to
     /// call every second.
+    /// Whether the window is on the current Space and not minimised.
+    static func isOnScreen(_ windowID: CGWindowID) -> Bool {
+        guard let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], windowID) as? [[String: Any]],
+              let info = list.first else { return false }
+        return (info[kCGWindowIsOnscreen as String] as? Bool) ?? false
+    }
+
     static func currentFrame(of windowID: CGWindowID) -> CGRect? {
         guard let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], windowID) as? [[String: Any]],
               let info = list.first,

@@ -106,15 +106,15 @@ public struct ControlBar<Grip: View, Focus: View>: View {
                 if let title = state.windowTitle {
                     AppIconView(bundleID: state.bundleID)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                        Text(state.appName ?? "").font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+                        Text(title).scaledFont(12, weight: .semibold).lineLimit(1)
+                        Text(state.appName ?? "").scaledFont(10).foregroundStyle(.secondary).lineLimit(1)
                     }
                     .frame(maxWidth: 190, alignment: .leading)
                 } else {
-                    Image(systemName: "macwindow.badge.plus").font(.system(size: 17))
-                    Text("Choose Window").font(.system(size: 12, weight: .semibold))
+                    Image(systemName: "macwindow.badge.plus").scaledFont(17)
+                    Text("Choose Window").scaledFont(12, weight: .semibold)
                 }
-                Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary)
+                Image(systemName: "chevron.down").scaledFont(9, weight: .bold).foregroundStyle(.secondary)
             }
             .padding(.horizontal, 10)
             .frame(height: 44)
@@ -127,15 +127,15 @@ public struct ControlBar<Grip: View, Focus: View>: View {
 
     private var status: some View {
         HStack(spacing: 7) {
-            Image(systemName: statusSymbol).font(.system(size: 12)).foregroundStyle(statusColor)
+            Image(systemName: statusSymbol).scaledFont(12).foregroundStyle(statusColor)
             VStack(alignment: .leading, spacing: 1) {
                 Text(state.statusTitle).font(.system(size: 11, weight: .semibold).monospacedDigit())
-                Text(state.statusDetail).font(.system(size: 10)).foregroundStyle(.secondary)
+                Text(state.statusDetail).scaledFont(10).foregroundStyle(.secondary)
                     .fixedSize(horizontal: true, vertical: false)
             }
             if state.reading { ProgressView().controlSize(.mini) }
             if state.cameraOn {
-                Image(systemName: "camera.fill").font(.system(size: 10)).foregroundStyle(.green)
+                Image(systemName: "camera.fill").scaledFont(10).foregroundStyle(.green)
                     .help("The camera is on. Frames are checked on this Mac and never saved.")
                     .accessibilityLabel("Camera on")
             }
@@ -168,10 +168,10 @@ public struct ControlBar<Grip: View, Focus: View>: View {
     private var stepAway: some View {
         Button(action: actions.toggleAway) {
             HStack(spacing: 8) {
-                Image(systemName: state.away ? "arrow.uturn.backward" : "figure.walk.departure").font(.system(size: 15))
+                Image(systemName: state.away ? "arrow.uturn.backward" : "figure.walk.departure").scaledFont(15)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(state.away ? "I'm back" : "Step away").font(.system(size: 13, weight: .semibold))
-                    Text("⌥⇧R").font(.system(size: 10)).opacity(0.75)
+                    Text(state.away ? "I'm back" : "Step away").scaledFont(13, weight: .semibold)
+                    Text("⌥⇧R").scaledFont(10).opacity(0.75)
                 }
             }
             .padding(.horizontal, 14)
@@ -236,7 +236,8 @@ public struct ControlBar<Grip: View, Focus: View>: View {
         Button(action: actions.editFocus) {
             Label(state.focus.isEmpty ? "Set focus, e.g. a flight or a score" : "Focus: \(state.focus)",
                   systemImage: "scope")
-                .font(.system(size: 11))
+                .scaledFont(11)
+                .lineLimit(1).truncationMode(.tail).frame(maxWidth: 360, alignment: .leading)
                 .foregroundStyle(state.focus.isEmpty ? .secondary : .primary)
                 .padding(.horizontal, 10).frame(minHeight: Theme.minTarget)
                 .background(Capsule().fill(Theme.groupFill))
@@ -250,12 +251,12 @@ public struct ControlBar<Grip: View, Focus: View>: View {
     private func problemRow(_ problem: ControlBarState.Problem) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-            Text(problem.message).font(.system(size: 11)).lineLimit(3)
+            Text(problem.message).scaledFont(11).lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true).frame(width: 400, alignment: .leading)
             Spacer(minLength: 4)
             if let label = problem.fixLabel { Button(label, action: actions.fix).controlSize(.small) }
             Button(action: actions.dismissProblem) {
-                Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).frame(width: 20, height: 20)
+                Image(systemName: "xmark").scaledFont(9, weight: .bold).frame(width: 20, height: 20)
             }
             .buttonStyle(.plain).foregroundStyle(.secondary).help("Dismiss").accessibilityLabel("Dismiss message")
         }
@@ -265,8 +266,8 @@ public struct ControlBar<Grip: View, Focus: View>: View {
 
     private func stacked(_ label: String, symbol: String) -> some View {
         VStack(spacing: 3) {
-            Image(systemName: symbol).font(.system(size: 16))
-            Text(label).font(.system(size: 10))
+            Image(systemName: symbol).scaledFont(16)
+            Text(label).scaledFont(10)
         }
         .frame(minWidth: 50, minHeight: 44)
     }
@@ -275,8 +276,8 @@ public struct ControlBar<Grip: View, Focus: View>: View {
                            action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 3) {
-                Image(systemName: symbol).font(.system(size: 16)).foregroundStyle(tint ?? .primary)
-                Text(label).font(.system(size: 10))
+                Image(systemName: symbol).scaledFont(16).foregroundStyle(tint ?? .primary)
+                Text(label).scaledFont(10)
             }
             .frame(minWidth: 50, minHeight: 44)
             .contentShape(Rectangle())
@@ -306,7 +307,7 @@ public struct AppIconView: View {
         if let bundleID, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
             Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 24, height: 24)
         } else {
-            Image(systemName: "macwindow").font(.system(size: 17))
+            Image(systemName: "macwindow").scaledFont(17)
         }
     }
 }

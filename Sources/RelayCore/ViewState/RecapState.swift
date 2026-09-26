@@ -9,6 +9,10 @@ public struct RecapState: Equatable, Sendable {
     public var needsAction: Int
     /// Why the view switched back, when the camera did it.
     public var reason: String?
+    /// A reading of the screen was still in progress: more may arrive.
+    public var stillReading = false
+
+    public static let empty = RecapState(summary: "", during: [], earlier: [], needsAction: 0)
 
     public static func build(_ recap: Recap, bookmarked: Set<UUID>, cause: SwitchCause? = nil,
                              format: TimeFormatting = TimeFormatting()) -> RecapState {

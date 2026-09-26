@@ -12,11 +12,25 @@ public struct TimeFormatting: Sendable {
     }
 
     public func clock(_ date: Date, seconds: Bool = true) -> String {
+        Self.formatter(timeZone: timeZone, locale: locale, seconds: seconds).string(from: date)
+    }
+
+    /// Formatters are expensive to create and the away view formats every row every
+    /// second, so they are cached per time zone, locale and format.
+    nonisolated(unsafe) private static var cache: [String: DateFormatter] = [:]
+    private static let lock = NSLock()
+
+    static func formatter(timeZone: TimeZone, locale: Locale, seconds: Bool) -> DateFormatter {
+        let key = "\(timeZone.identifier)|\(locale.identifier)|\(seconds)"
+        lock.lock()
+        defer { lock.unlock() }
+        if let f = cache[key] { return f }
         let f = DateFormatter()
         f.timeZone = timeZone
         f.locale = locale
         f.dateFormat = seconds ? "HH:mm:ss" : "HH:mm"
-        return f.string(from: date)
+        cache[key] = f
+        return f
     }
 
     public static func ago(_ date: Date, now: Date) -> String {

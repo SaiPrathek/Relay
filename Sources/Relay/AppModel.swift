@@ -56,9 +56,13 @@ final class AppModel: ObservableObject {
     var onMonitoringChanged: ((Bool) -> Void)?
     var onRecapChanged: ((Recap?) -> Void)?
     var onTargetFrameChanged: (() -> Void)?
+    /// The watched window moved to another Space or was hidden (false), or came back.
+    var onTargetVisibilityChanged: ((Bool) -> Void)?
+    private var targetOnScreen = true
     var onSessionEnded: ((SessionSummary) -> Void)?
 
     private let camera = CameraPresence()
+    private let notifier = Notifier()
     private var presence = PresenceSmoother()
     private var recapShownAt: Date?
 
@@ -93,6 +97,7 @@ final class AppModel: ObservableObject {
     /// Consecutive failed text reads per field; a field that keeps failing is dropped.
     private var slotFailures: [String: Int] = [:]
     private var goodFrames = 0
+    private var streamRate = 2.0
     private var apiKey: String?
 
     /// A window is chosen (standby or tracking).
@@ -204,6 +209,11 @@ final class AppModel: ObservableObject {
         return info
     }
 
+    /// A new focus changes what matters: read the window again soon.
+    func focusChanged() {
+        if isRecording { trigger.requestModel(.check) }
+    }
+
     func toggleBookmark(id: UUID) {
         if let update = timeline.updates.first(where: { $0.id == id }) { toggleBookmark(update) }
     }
@@ -234,6 +244,7 @@ final class AppModel: ObservableObject {
         goodFrames = 0
         Task {
             do {
+                streamRate = settings.sampleRate
                 try await stream.start(window: window, fps: settings.sampleRate)
             } catch {
                 guard self.stream === stream else { return }
@@ -303,7 +314,17 @@ final class AppModel: ObservableObject {
                 self.target?.frame = frame
                 onTargetFrameChanged?()
             }
+            let visible = WatchTarget.isOnScreen(target.windowID)
+            if visible != targetOnScreen {
+                targetOnScreen = visible
+                onTargetVisibilityChanged?(visible)
+            }
             if trigger.config != settings.triggerConfig { trigger.config = settings.triggerConfig }
+            // A new sample rate applies to the running stream, not only the next session.
+            if settings.sampleRate != streamRate, let size = WatchTarget.currentFrame(of: target.windowID)?.size {
+                streamRate = settings.sampleRate
+                stream?.update(size: size, fps: streamRate)
+            }
             let reads = max(1, settings.requiredReads)
             if store.requiredReads != reads { store.requiredReads = reads }
         }
@@ -364,6 +385,7 @@ final class AppModel: ObservableObject {
             timeline.record(update, now: Date())
             sessions.record(update)
             study.log("update-detected", "\(update.importance.rawValue): \(update.title) [line]")
+            notifyIfAway(update)
         }
         // The model reads everything that appeared; urgent lines are read at once.
         // Ticking counters are logged but do not wake it.
@@ -513,7 +535,16 @@ final class AppModel: ObservableObject {
             timeline.record(update, now: Date())
             sessions.record(update)
             study.log("update-detected", "\(update.importance.rawValue): \(update.title) [\(commit.current.source.rawValue)]")
+            notifyIfAway(update)
         }
+    }
+
+    /// An urgent change while the user is away gets a notification (Settings › Large view).
+    private func notifyIfAway(_ update: RelayUpdate) {
+        guard monitoring, let level = settings.notifyLevel, update.importance.rank >= level.rank,
+              update.importance != .normal, let target else { return }
+        notifier.post(update, window: target.displayName)
+        study.log("notified", update.title)
     }
 
     // MARK: Switching
@@ -626,5 +657,16 @@ final class AppModel: ObservableObject {
         self.recap = recap
         recapShownAt = recap == nil ? nil : Date()
         onRecapChanged?(recap)
+        // A recap with nothing to say closes itself, unless a reading may still add to it.
+        if let recap, recap.total == 0 {
+            let shown = recapShownAt
+            Task {
+                try? await Task.sleep(for: .seconds(6))
+                guard self.recapShownAt == shown, !self.reading,
+                      Recap(updates: self.timeline.updates, awayAt: recap.awayAt, returnedAt: recap.returnedAt).total == 0
+                else { return }
+                self.dismissRecap()
+            }
+        }
     }
 }
