@@ -10,6 +10,8 @@ public struct ControlBarActions {
     public var resume: () -> Void
     public var setLookback: (Lookback) -> Void
     public var stop: () -> Void
+    /// Starts tracking from standby, keeping the last thirty seconds.
+    public var start: () -> Void
     public var editFocus: () -> Void
     public var menu: (String) -> Void
     public var fix: () -> Void
@@ -18,6 +20,7 @@ public struct ControlBarActions {
     public init(chooseWindow: @escaping () -> Void = {}, toggleAway: @escaping () -> Void = {},
                 setMode: @escaping (SwitchMode) -> Void = { _ in }, resume: @escaping () -> Void = {},
                 setLookback: @escaping (Lookback) -> Void = { _ in }, stop: @escaping () -> Void = {},
+                start: @escaping () -> Void = {},
                 editFocus: @escaping () -> Void = {}, menu: @escaping (String) -> Void = { _ in },
                 fix: @escaping () -> Void = {}, dismissProblem: @escaping () -> Void = {}) {
         self.chooseWindow = chooseWindow
@@ -26,6 +29,7 @@ public struct ControlBarActions {
         self.resume = resume
         self.setLookback = setLookback
         self.stop = stop
+        self.start = start
         self.editFocus = editFocus
         self.menu = menu
         self.fix = fix
@@ -63,9 +67,17 @@ public struct ControlBar<Grip: View, Focus: View>: View {
                     barButton("Resume", symbol: "play.circle", help: "Camera switching is on hold. Resume it.", action: actions.resume)
                 }
                 lookbackMenu.relayTarget("lookback")
+                if state.recording, !state.tracking {
+                    barButton("Start", symbol: "record.circle", tint: .red,
+                              help: "Start tracking. The last 30 seconds Relay already saw are kept.", action: actions.start)
+                        .relayTarget("start")
+                }
                 if state.recording {
-                    barButton("Stop", symbol: "stop.circle", tint: .red,
-                              help: "Stop recording. The session is saved and you can export it.", action: actions.stop)
+                    // Set apart from its neighbours: stopping ends the session.
+                    Spacer().frame(width: 6)
+                    barButton("Stop", symbol: "stop.circle", tint: .secondary,
+                              help: state.tracking ? "Stop tracking. The session is saved and you can export it."
+                                  : "Stop watching this window. Nothing has been saved.", action: actions.stop)
                         .relayTarget("stop")
                 }
                 divider
@@ -119,8 +131,14 @@ public struct ControlBar<Grip: View, Focus: View>: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(state.statusTitle).font(.system(size: 11, weight: .semibold).monospacedDigit())
                 Text(state.statusDetail).font(.system(size: 10)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: true, vertical: false)
             }
             if state.reading { ProgressView().controlSize(.mini) }
+            if state.cameraOn {
+                Image(systemName: "camera.fill").font(.system(size: 10)).foregroundStyle(.green)
+                    .help("The camera is on. Frames are checked on this Mac and never saved.")
+                    .accessibilityLabel("Camera on")
+            }
         }
         .frame(minWidth: 150, alignment: .leading)
         .padding(.horizontal, 4)
@@ -130,6 +148,7 @@ public struct ControlBar<Grip: View, Focus: View>: View {
     private var statusSymbol: String {
         switch state.status {
         case .idle: "circle.dashed"
+        case .standby: "pause.circle"
         case .recording: "record.circle"
         case .away: "figure.walk"
         case .problem: "exclamationmark.triangle.fill"
@@ -139,6 +158,7 @@ public struct ControlBar<Grip: View, Focus: View>: View {
     private var statusColor: Color {
         switch state.status {
         case .idle: .secondary
+        case .standby: .secondary
         case .recording: .red
         case .away: .accentColor
         case .problem: .orange
@@ -175,11 +195,11 @@ public struct ControlBar<Grip: View, Focus: View>: View {
             }
             .pickerStyle(.inline)
         } label: {
-            stacked(state.held ? "Held" : state.mode.label, symbol: state.mode == .camera ? "camera" : "hand.tap")
+            stacked(state.held ? "Paused" : state.mode.label, symbol: state.mode == .camera ? (state.held ? "camera.badge.clock" : "camera") : "hand.tap")
         }
         .menuStyle(.button).buttonStyle(BarButtonStyle()).menuIndicator(.hidden)
         .help("How Relay switches to the large view")
-        .accessibilityLabel("Switching: \(state.mode.label)")
+        .accessibilityLabel("Switching: \(state.mode.label)\(state.held ? ", camera paused" : "")")
     }
 
     private var lookbackMenu: some View {

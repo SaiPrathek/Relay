@@ -1036,3 +1036,104 @@ private func box(_ text: String, _ x: Double, _ y: Double, _ w: Double = 0.05, _
         #expect(g.shouldSend(thumb, now: at(5)))
     }
 }
+
+// MARK: - Model output and grounding (I-27)
+
+@Suite struct ModelGroundingTests {
+    @Test func cleansCopiedFormatsFromTheAnswer() throws {
+        let json = """
+        {"headline": "CI workflow run — Status: CI / build-and-test; Job: failed",
+         "fields": [{"label": "Status", "value": "Status: DONE", "line": 3}, {"label": "Alert", "value": "none", "line": 0}],
+         "events": [{"text": "ERROR: TEST FAILED", "importance": "action"}]}
+        """
+        let o = try JSONDecoder().decode(ScreenObservation.self, from: Data(json.utf8))
+        #expect(o.headline == "CI workflow run")
+        #expect(o.fields == [StatusField(label: "Status", value: "DONE")])
+        #expect(o.fieldLines == [3])
+        #expect(o.events.first?.importance == .action)
+    }
+
+    @Test func promptGivesPreviousStateAsJSONAndNumberedScreenText() {
+        let prev = Snapshot(headline: "RA 218", fields: [StatusField(label: "Gate", value: "B12")], at: at(0))
+        let text = ScreenReading.userText(windowTitle: "SkyPort", previous: prev, recent: [], screen: ["RA 218 Lisbon", "Gate B18"])
+        #expect(text.contains(#"{"fields":[{"label":"Gate","value":"B12"}],"headline":"RA 218"}"#))
+        #expect(text.contains("2. Gate B18"))
+        let recent = ScreenReading.recentLines([(at(0), "[15:46:30] WARNING"), (at(0), "no time")])
+        #expect(recent[0] == "[15:46:30] WARNING" && recent[1].hasSuffix("] no time"))
+    }
+
+    @Test func labelsStayStableWhenTheModelRenamesAField() {
+        var s = SnapshotStore()
+        _ = s.commitModel(Snapshot(headline: "h", fields: [StatusField(label: "Status", value: "Delayed")], at: at(0)))
+        let c = s.commitModel(Snapshot(headline: "h", fields: [StatusField(label: "State", value: "Delayed")], at: at(10)))
+        #expect(c.current.fields.map(\.label) == ["Status"])
+        #expect(c.updates.isEmpty)
+    }
+
+    @Test func theModelsLineHintPicksTheRightCopy() {
+        // "On time" appears on two rows; the model said line 2 (the followed flight).
+        let rows = [
+            TextBox(text: "UA 1123 On time", rect: CGRect(x: 0.1, y: 0.2, width: 0.3, height: 0.03)),
+            TextBox(text: "RA 218 On time", rect: CGRect(x: 0.1, y: 0.4, width: 0.3, height: 0.03)),
+        ]
+        let screen = ScreenTextLog.lines(rows)
+        let layout = Layout.learn(fields: [StatusField(label: "Status", value: "On time")], text: rows,
+                                  hints: ["status": screen[1].rect])
+        #expect(layout.slots["status"].map { abs($0.box.midY - 0.415) < 0.02 } == true)
+    }
+}
+
+// MARK: - Abstract fidelity: pre-roll, switch causes, headline changes (I-27, I-28)
+
+@Suite struct PreRollAndSwitchTests {
+    @Test func standbyKeepsThirtySecondsAndStartRecoversThem() {
+        var t = Timeline()
+        for s in stride(from: 0.0, through: 100, by: 10) {
+            t.record(RelayUpdate(at: at(s), title: "u\(Int(s))"), now: at(s))
+        }
+        // In standby only the last 30 s are kept.
+        #expect(t.updates.map(\.title) == ["u70", "u80", "u90", "u100"])
+        t.startTracking(at: at(105))
+        #expect(t.updates.allSatisfy { $0.beforeTracking == true })
+        t.record(RelayUpdate(at: at(200), title: "later"), now: at(200))
+        #expect(t.updates.map(\.title) == ["u80", "u90", "u100", "later"] && t.updates.last?.beforeTracking == nil)
+    }
+
+    @Test func barShowsStandbyCountdownAndTimeAway() {
+        let standby = ControlBarState.build(.init(windowTitle: "SkyPort", appName: "Chrome", watchingSince: at(0),
+                                                  hasSnapshot: true, changes: 3), now: at(10))
+        #expect(standby.status == .standby && standby.statusTitle == "Standby" && !standby.tracking)
+        #expect(standby.statusDetail == "Last 30 s kept · 3 changes")
+        let leaving = ControlBarState.build(.init(windowTitle: "SkyPort", trackingStartedAt: at(0), leaveIn: 2.2,
+                                                  mode: .camera, cameraFacing: false, hasSnapshot: true), now: at(10))
+        #expect(leaving.statusDetail == "Switching in 3 s…")
+        let away = ControlBarState.build(.init(windowTitle: "SkyPort", trackingStartedAt: at(0), away: true, awayAt: at(600),
+                                               hasSnapshot: true), now: at(725))
+        #expect(away.statusTitle == "Away · 02:05")
+    }
+
+    @Test func cameraWaitsBeforeLeavingAndSaysWhy() {
+        var a = Attention(mode: .camera)
+        _ = a.signal(present: false, now: at(0))
+        #expect(a.pendingLeave(now: at(1)) == 2)
+        #expect(a.signal(present: false, now: at(3)) == .leftScreen(at: at(3)))
+        #expect(a.pendingLeave(now: at(4)) == nil)
+        #expect(SwitchCause.camera.reason.contains("camera"))
+    }
+
+    @Test func headlineOnlyChangesAndNegationsAreRatedCorrectly() {
+        func snap(_ h: String, _ f: [(String, String)] = []) -> Snapshot {
+            Snapshot(headline: h, fields: f.map { StatusField(label: $0.0, value: $0.1) }, at: at(0))
+        }
+        // From the baseline readings (I-27): the gate lived only in the headline.
+        let gate = ChangeDetector.updates(previous: snap("RA 218 · Gate B12 · On time"), current: snap("RA 218 · Gate B18 · Gate change"),
+                                          described: [], at: at(1))
+        #expect(gate.first?.importance == .important)
+        // "not triggered" → "Alert triggered" is the alert firing, not already fired.
+        let fired = ChangeDetector.updates(previous: snap("ACME · $182.40 · not triggered"), current: snap("ACME · $185.20 · Alert triggered"),
+                                           described: [], at: at(1))
+        #expect(fired.first?.importance == .action)
+        #expect(ChangeDetector.importance(label: "Alert", value: "above $185 • not triggered") == .important)
+        #expect(ChangeDetector.importance(label: "Note", value: "not triggered") == .normal)
+    }
+}

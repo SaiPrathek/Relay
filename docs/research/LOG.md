@@ -585,3 +585,75 @@ The user also wanted changes to be saved and exported.
 **For the paper.**
 - Evaluate the pipeline's precision as well as its recall: "never miss a change" is only useful if the changes surfaced are the ones that matter.
 - A change's importance depends on how often that spot changes, not only on what the change is. A digit change is news once and noise when it repeats.
+
+## I-27 · The model reads the right facts: grounding and prompt (2026-09-26)
+
+**Problem.** The audit and a new baseline showed the local model reading the wrong facts:
+- **Flights:** the four fields were Flight, Route, Scheduled and Estimated. The gate and the status existed only in the headline, so the gate change B12 → B18 produced **no update**.
+- **Markets:** "not triggered" → "Alert triggered" was **missed**, because "triggered" appears in both headlines. The opposite also happened: a field reading "not triggered" was rated needs-action.
+- **Format leaks** from the previous-state text: a headline "…run — Status: …" and a value "Status: Status: DONE". An alert field copied forward forever.
+
+**Changes.**
+- **Prompt:**
+  - ignore the host app's own interface (menus, sidebars, input boxes, usage banners, token and time counters, "Thinking" spinners);
+  - always give the item's status or score; include an alert only if one is visible now;
+  - copy values exactly, without their label.
+- **Grounding:** the same frame's recognised text is put in the prompt as numbered lines (wrapped lines joined). For each field the model gives the `line` it copied from, and the layout looks for the value on that line first. This resolves which of two identical "On time" rows is meant.
+- **Events:** a new `events` list for lines that came and went. They go through the same duplicate check as the text log, so nothing is announced twice.
+- **Clean-up and stable labels:** the previous state is sent as JSON. Leaked "Label:" prefixes and "— Status:" tails are removed in code, and "none"-type values are dropped. Renamed labels are mapped back to the previous name by value.
+- **Rating:** a headline that changes while no field does is now an update (important, or needs-action if it calls for action). Negations ("not triggered", "no approval") never count as action.
+- **Speed:** 1024 px images for the local model and `num_ctx` 8192.
+
+**Evidence.** `relay-read` on 11 screenshots, made with headless Chrome so no window opened. qwen3.5:9b on the M5 Air, 3 dashboards at 3 scenario points each, plus 2 terminal frames.
+
+| Scenario step | Before | After |
+|---|---|---|
+| Flights: gate B12 → B18 | **no update** | Gate B12 → B18, important; notice as event |
+| Flights: final call | action (from the headline) | status Gate change → Final call, action |
+| Markets: alert fires | **missed** (rated normal) | alert → "triggered", action |
+| Sports: goals | important | important, plus goal events |
+| Terminal: warning → failure | (not tested before) | alert WARNING → TEST FAILED, action |
+
+- **Fields located:** 4/4 → 3–4 of 3–4 in both runs, but now the *right* fields.
+- **Latency with nothing else running:** before 9–14 s, after 8–16 s. The extra events output adds 2–5 s on busy pages.
+- **Measurement note:** a first "after" run measured 37–238 s because it overlapped a Swift build; always measure alone.
+- 93 unit tests pass.
+
+**For the paper.** Grounding a small vision model in on-device OCR does two things: it stops paraphrase, and it tells the fast path *where* to look. A cheap, general technique.
+
+## I-28 · The abstract's 30-second history, and saying why a switch happened (2026-09-26)
+
+**Problem.** The audit found two gaps against the abstract (Relay_Abstract.tex):
+- **The rolling history.** The abstract promises "a thirty-second rolling history, allowing users to recover the moments just before they chose to begin tracking". The app started tracking the moment a window was chosen, so there was never anything before tracking. `Timeline.beforeTracking` was tested but never used.
+- **Why a switch happened.** Camera switches never told the user why they happened. That undermines the privacy and user-control comparison the abstract proposes.
+
+**Changes.**
+- **Standby.**
+  - Choosing a window starts *standby*: Relay reads everything but keeps only the last 30 s, in memory, and writes nothing to disk.
+  - The bar says "Standby · Last 30 s kept" and offers **Start**.
+  - Start, the first Step away, or a camera switch begins tracking. The buffered changes go into the session marked "before tracking", and every list shows them with a BEFORE START badge.
+  - Stopping in standby saves nothing.
+- **Switch cause.**
+  - Every switch records its cause (button, ⌥⇧R or camera).
+  - The away view says "Switched because the camera didn't see you at the screen", with an **I'm still here** button. It switches back, pauses the camera and logs a `false-switch` from the participant.
+  - The recap says when the camera switched back.
+- **Camera transparency.**
+  - The bar shows "Switching in 3 s…" while the camera decides, and a green camera icon while it is on.
+  - "Held" became "Camera paused".
+  - Before the first macOS camera prompt, an in-app explanation says what is checked (about 4 times a second, on this Mac), that frames are never saved, and what a study session records.
+  - Settings shows whether each permission is granted.
+- **While away,** the bar's clock shows time away rather than total time.
+
+**Evidence.**
+- 93 unit tests, including:
+  - the rolling buffer keeping 30 s and marking the items recovered at start;
+  - the countdown;
+  - the standby status;
+  - away time.
+- 46 renders checked, including standby, the countdown, camera paused, and the away view with its reason, undo and recovered row.
+- The Fitts check flagged "I'm still here" at 15 pt tall; it is now 28 pt.
+- **Not verified live:** the camera path and the explanation dialog.
+
+**For the paper.**
+- The system section can now describe the rolling history exactly as the abstract does.
+- The camera condition gives users the three things the control and privacy literature asks for: *visibility* (icon, countdown), *explanation* (the reason), and *recourse* (undo and pause).

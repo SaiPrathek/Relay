@@ -48,11 +48,21 @@ public struct Layout: Equatable, Sendable {
 
     /// Locates each field's value among the recognised text. Fields that cannot be
     /// found unambiguously are left out and are only updated by the vision model.
-    public static func learn(fields: [StatusField], text: [TextBox], previous: Layout = Layout()) -> Layout {
+    /// `hints` gives, per field key, where the model said the value is (the screen line
+    /// it named); the value is looked for there first.
+    public static func learn(fields: [StatusField], text: [TextBox], previous: Layout = Layout(),
+                             hints: [String: CGRect] = [:]) -> Layout {
         var layout = Layout()
         let lines = Self.lines(text)
         for field in fields {
-            if let slot = locate(field, lines: lines, all: text, near: previous.slots[ChangeDetector.key(field.label)]?.box) {
+            let key = ChangeDetector.key(field.label)
+            let near = previous.slots[key]?.box
+            var found: FieldSlot?
+            if let hint = hints[key] {
+                let hinted = lines.filter { line in line.contains { abs($0.rect.midY - hint.midY) < hint.height * 0.6 } }
+                found = locate(field, lines: hinted, all: text, near: near ?? hint)
+            }
+            if let slot = found ?? locate(field, lines: lines, all: text, near: near) {
                 layout.slots[ChangeDetector.key(field.label)] = slot
             }
         }

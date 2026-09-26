@@ -57,6 +57,15 @@ public struct SnapshotStore: Sendable {
         next.source = .model
         let visible = onScreen.map(Layout.normalize)
         if let previous {
+            // Keep labels stable: a new label whose value matches a field that just
+            // disappeared is that field under a new name ("Status" → "State").
+            let nowKeys = Set(next.fields.map { ChangeDetector.key($0.label) })
+            let orphans = previous.fields.filter { !nowKeys.contains(ChangeDetector.key($0.label)) }
+            for i in next.fields.indices where previous.value(for: next.fields[i].label) == nil {
+                if let twin = orphans.first(where: { TextSimilarity.sameLine($0.value, next.fields[i].value, threshold: 0.7) }) {
+                    next.fields[i].label = twin.label
+                }
+            }
             for i in next.fields.indices {
                 let key = ChangeDetector.key(next.fields[i].label)
                 guard let old = previous.value(for: key) else { continue }

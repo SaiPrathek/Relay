@@ -1,3 +1,5 @@
+import AVFoundation
+import CoreGraphics
 import RelayCore
 import SwiftUI
 
@@ -126,12 +128,14 @@ struct SettingsView: View {
 
             Section("Permissions") {
                 HStack {
+                    permission(CGPreflightScreenCaptureAccess())
                     Text("Screen Recording lets Relay capture the chosen window.")
                     Spacer()
                     Button("Open") { openPrivacy("Privacy_ScreenCapture") }
                 }
                 HStack {
-                    Text("Camera is used on this Mac only, for automatic switching.")
+                    permission(AVCaptureDevice.authorizationStatus(for: .video) == .authorized)
+                    Text("Camera is used on this Mac only, for automatic switching. Frames are never saved.")
                     Spacer()
                     Button("Open") { openPrivacy("Privacy_Camera") }
                 }
@@ -141,6 +145,12 @@ struct SettingsView: View {
         .frame(width: 520)
         .fixedSize(horizontal: false, vertical: true)
         .onAppear { if settings.backend == .local { check() } }
+    }
+
+    private func permission(_ granted: Bool) -> some View {
+        Image(systemName: granted ? "checkmark.circle.fill" : "circle.dashed")
+            .foregroundStyle(granted ? Color.green : Color.secondary)
+            .accessibilityLabel(granted ? "Allowed" : "Not allowed")
     }
 
     static func rateLabel(_ fps: Double) -> String {

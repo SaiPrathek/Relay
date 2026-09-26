@@ -41,6 +41,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var screenLines: [String] = []
     private var screenLinesAt = Date.distantPast
     @Published var problem: Problem?
+    /// What caused the current (or last) switch, shown to the user.
+    @Published private(set) var switchCause: SwitchCause?
+    /// When the window was chosen: standby until tracking starts.
+    @Published private(set) var watchingSince: Date?
     /// Optional hint for the model, e.g. "Flight RA 218" or "ACME above $185".
     @Published var focus = ""
 
@@ -91,7 +95,10 @@ final class AppModel: ObservableObject {
     private var goodFrames = 0
     private var apiKey: String?
 
+    /// A window is chosen (standby or tracking).
     var isRecording: Bool { target != nil }
+    /// Tracking has started and the session is being saved.
+    var isTracking: Bool { target != nil && timeline.isTracking }
     var monitoring: Bool { attention.monitoring }
 
     init() {
@@ -107,14 +114,17 @@ final class AppModel: ObservableObject {
 
     // MARK: Recording
 
-    /// Starts recording a window. A session already recording is saved first.
+    /// Starts watching a window in standby: everything is read, but only the last thirty
+    /// seconds are kept, in memory. Start (or the first Step away) begins tracking and
+    /// keeps those thirty seconds. A session already tracking is saved first.
     func watch(_ window: SCWindow) {
         if isRecording { stop() }
         generation += 1
         target = WatchTarget(window)
         let now = Date()
         timeline.reset()
-        timeline.startTracking(at: now)
+        watchingSince = now
+        switchCause = nil
         store = SnapshotStore(requiredReads: settings.requiredReads)
         textLog.reset()
         linesSkipped = 0
@@ -131,18 +141,30 @@ final class AppModel: ObservableObject {
         lastScreenChangeAt = nil
         lastReadSource = nil
         problem = nil
-        sessions.begin(app: target!.appName, window: target!.displayName, participant: study.participant,
-                       condition: study.condition, settings: settings.summary)
         study.log("watch", target!.appName)
-        study.log("tracking-start", "mode=\(attention.mode.rawValue); session=\(sessions.current?.id ?? "")")
         startStream(window)
         if attention.mode == .camera { startCamera() }
     }
 
-    /// Stop on the bar: ends and saves the session, then shows its summary.
+    /// Begins tracking: starts the saved session and keeps what the rolling buffer holds
+    /// (the thirty seconds before now), marked as recovered.
+    func startTracking() {
+        guard let target, !timeline.isTracking else { return }
+        let now = Date()
+        timeline.startTracking(at: now)
+        sessions.begin(app: target.appName, window: target.displayName, participant: study.participant,
+                       condition: study.condition, settings: settings.summary)
+        let recovered = timeline.updates.filter { $0.beforeTracking == true }
+        if let snapshot = timeline.snapshot { sessions.record(snapshot) }
+        for update in recovered { sessions.record(update) }
+        study.log("tracking-start", "mode=\(attention.mode.rawValue); session=\(sessions.current?.id ?? ""); recovered=\(recovered.count)")
+    }
+
+    /// Stop on the bar: ends and saves the session, then shows its summary. In standby
+    /// nothing was saved, so it just stops watching.
     func stop() {
-        guard let info = endSession() else { return }
-        onSessionEnded?(SessionSummary(info: info, updates: timeline.updates))
+        let info = endSession()
+        if let info { onSessionEnded?(SessionSummary(info: info, updates: timeline.updates)) }
         timeline.reset()
         store.reset()
     }
@@ -172,10 +194,13 @@ final class AppModel: ObservableObject {
         ticker = nil
         latest = nil
         reading = false
+        let tracked = timeline.isTracking
         timeline.stopTracking(at: Date())
-        let info = sessions.end()
-        study.log("tracking-stop", "session=\(info?.id ?? ""); changes=\(info?.changeCount ?? 0)")
+        let info = tracked ? sessions.end() : nil
+        study.log(tracked ? "tracking-stop" : "standby-stop", "session=\(info?.id ?? ""); changes=\(info?.changeCount ?? 0)")
         target = nil
+        watchingSince = nil
+        switchCause = nil
         return info
     }
 
@@ -423,26 +448,41 @@ final class AppModel: ObservableObject {
         let started = Date()
         let changedFrames = framesChanged
         framesChanged = 0
-        async let located = Task.detached(priority: .utility) { try? TextReader.read(image) }.value
+        // The same frame's text, numbered in the prompt so the model copies values exactly
+        // and says where each one is.
+        let text = await Task.detached(priority: .userInitiated) { (try? TextReader.read(image)) ?? [] }.value
+        let screen = ScreenTextLog.lines(text)
         do {
             let observation = try await ScreenReader.observe(
                 jpeg: jpeg, windowTitle: target.displayName, focus: focus, previous: store.current,
-                recent: ScreenReading.recentLines(recent), backend: backend, model: settings.activeModel, apiKey: apiKey)
-            let text = await located ?? []
+                recent: ScreenReading.recentLines(recent), screen: screen.map(\.text),
+                backend: backend, model: settings.activeModel, apiKey: apiKey)
             guard gen == generation, !Task.isCancelled else { return }
             gate.markSent(thumbnail, now: at)
             if let last = recent.last { textLog.markRead(through: last.at) }
             let first = store.current == nil
             var commit = store.commitModel(observation.snapshot(at: at), described: observation.changes,
-                                           onScreen: ScreenTextLog.lines(text).map(\.text))
+                                           onScreen: screen.map(\.text))
             if first {
                 // The first reading describes what was already there; it is not news.
                 commit.updates = commit.updates.map { var u = $0; u.importance = .normal; return u }
                 textLog.closeBaseline()
             }
+            // Lines the model says came and went and matter, unless already reported.
+            if !first {
+                for event in observation.events where event.importance != .normal && textLog.announce(event.text, at: at) {
+                    commit.updates.append(RelayUpdate(at: at, title: TextSimilarity.strippingTimestamp(event.text),
+                                                      detail: "Seen by the model", importance: event.importance))
+                }
+            }
             publish(commit)
-            // Locate the fields as they appeared in this frame, for fast text reads.
-            layout = Layout.learn(fields: commit.current.fields, text: text, previous: layout)
+            // Locate the fields as they appeared in this frame, for fast text reads, starting
+            // from the screen line the model named for each.
+            var hints: [String: CGRect] = [:]
+            for (field, line) in zip(commit.current.fields, observation.fieldLines) {
+                if let line, line <= screen.count { hints[ChangeDetector.key(field.label)] = screen[line - 1].rect }
+            }
+            layout = Layout.learn(fields: commit.current.fields, text: text, previous: layout, hints: hints)
             layoutStale = false
             slotFailures = [:]
             fieldsLocated = layout.slots.count
@@ -453,7 +493,6 @@ final class AppModel: ObservableObject {
                                    observation.fields.count, changedFrames))
             if problem?.fix != .cameraPermission, problem?.fix != .chooseWindow { problem = nil }
         } catch {
-            _ = await located
             guard gen == generation, !Task.isCancelled else { return }
             var fix: Problem.Fix?
             switch error as? ScreenReadingError {
@@ -479,17 +518,27 @@ final class AppModel: ObservableObject {
 
     // MARK: Switching
 
-    /// Step away / I'm back, or Option+Shift+R.
-    func toggleMonitoring() {
+    /// Step away / I'm back (`cause` .button) or Option+Shift+R (.hotkey). Stepping away
+    /// from standby starts tracking.
+    func toggleMonitoring(cause: SwitchCause = .button) {
         guard isRecording else {
             problem = Problem(message: "Choose a window to watch first.", fix: .chooseWindow)
             return
         }
+        if !monitoring, !timeline.isTracking { startTracking() }
         var a = attention
         let change = a.toggle(now: Date())
         attention = a
         if a.override { study.log("override", a.monitoring ? "to monitoring" : "to detailed") }
-        apply(change, cause: "manual")
+        apply(change, cause: cause)
+    }
+
+    /// "I'm still here" after the camera switched by mistake: switches back, pauses the
+    /// camera until the user resumes it, and logs the false switch.
+    func stillHere() {
+        guard monitoring, switchCause == .camera else { return }
+        study.log("false-switch", "participant", source: "participant")
+        toggleMonitoring(cause: .button)
     }
 
     func setMode(_ mode: SwitchMode) {
@@ -544,10 +593,13 @@ final class AppModel: ObservableObject {
         var a = attention
         let change = a.signal(present: present, now: now)
         if a != attention { attention = a }
-        if let change { apply(change, cause: "camera") }
+        if let change {
+            if case .leftScreen = change, !timeline.isTracking { startTracking() }
+            apply(change, cause: .camera)
+        }
     }
 
-    private func apply(_ change: AttentionChange, cause: String) {
+    private func apply(_ change: AttentionChange, cause: SwitchCause) {
         let now = Date()
         let phase: String
         if case .leftScreen = change { phase = "here" } else { phase = "away" }
@@ -555,15 +607,16 @@ final class AppModel: ObservableObject {
                                framesSinceSwitch, settings.keepWindowLive ? "" : " (window fully covered)"))
         framesSinceSwitch = 0
         lastSwitchAt = now
+        switchCause = cause
         switch change {
         case .leftScreen:
             setRecap(nil)
             onMonitoringChanged?(true)
-            study.log("monitor-on", cause)
+            study.log("monitor-on", cause.rawValue)
         case let .returned(awayAt, at):
             onMonitoringChanged?(false)
             let recap = Recap(updates: timeline.updates, awayAt: awayAt, returnedAt: at)
-            study.log("monitor-off", "\(cause); away=\(Int(at.timeIntervalSince(awayAt)))s")
+            study.log("monitor-off", "\(cause.rawValue); away=\(Int(at.timeIntervalSince(awayAt)))s")
             study.log("recap-shown", "total=\(recap.total); shown=\(recap.during.count)")
             setRecap(recap)
         }

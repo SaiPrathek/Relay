@@ -51,12 +51,19 @@ public enum ChangeDetector {
             let level = importance(label: gone.label, value: "")
             if level != .normal { changed.append((StatusField(label: gone.label, value: "cleared"), gone.value, level)) }
         }
-        // Action words that newly appear in the headline, such as "Alert triggered".
+        // Action words that newly appear in the headline, such as "Alert triggered"
+        // (after "not triggered", which says the opposite).
         let oldHeadline = previous.headline.lowercased(), newHeadline = current.headline.lowercased()
-        if actionWords.contains(where: { newHeadline.contains($0) && !oldHeadline.contains($0) }),
+        if actionWords.contains(where: { affirms(newHeadline, $0) && !affirms(oldHeadline, $0) }),
            !changed.contains(where: { $0.importance == .action }) {
             return [RelayUpdate(at: date, title: current.headline,
                                 detail: changed.map(describe).joined(separator: " · "), importance: .action)]
+        }
+        // The headline is the followed item's status. When it changes but no field does
+        // (the gate or status lived only in the headline), that is still a change.
+        if changed.isEmpty, normalize(previous.headline) != normalize(current.headline), !current.headline.isEmpty {
+            let level: Importance = importance(label: "status", value: current.headline) == .action ? .action : .important
+            return [RelayUpdate(at: date, title: current.headline, detail: "Was: \(previous.headline)", importance: level)]
         }
         guard !changed.isEmpty else { return [] }
         let rank: [Importance: Int] = [.normal: 0, .important: 1, .action: 2]
@@ -86,7 +93,7 @@ public enum ChangeDetector {
 
     static func importance(label: String, value: String) -> Importance {
         let v = value.lowercased()
-        if actionWords.contains(where: { containsPhrase(v, $0) }) { return .action }
+        if actionWords.contains(where: { affirms(v, $0) }) { return .action }
         // "0 failed", "0 errors" and "failed: 0" report that nothing went wrong.
         let cleaned = v.replacingOccurrences(of: #"\b0\s+(failed|failures?|errors?|warnings?)\b"#, with: " ", options: .regularExpression)
             .replacingOccurrences(of: #"\b(failed|failures?|errors?|warnings?)\s*:\s*0\b"#, with: " ", options: .regularExpression)
@@ -136,6 +143,12 @@ public enum ChangeDetector {
             if capitals || endsClause || opens { return level }
         }
         return actionWords.contains(where: { containsPhrase(body.lowercased(), $0) }) ? level : .normal
+    }
+
+    /// The phrase appears and is not negated ("not triggered", "no approval needed").
+    static func affirms(_ text: String, _ phrase: String) -> Bool {
+        guard containsPhrase(text, phrase) else { return false }
+        return !["not ", "no ", "un", "non-", "never "].contains { containsPhrase(text, $0.trimmingCharacters(in: .whitespaces) + " " + phrase) || text.contains($0 + phrase) }
     }
 
     /// Whole-word (or whole-phrase) match, so "approval" does not match "disapproval".

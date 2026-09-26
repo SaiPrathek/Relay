@@ -31,9 +31,10 @@ struct Fixture {
 
     static let flights: Fixture = {
         var f = Fixture(name: "flights", appName: "Google Chrome", awayAt: t0.addingTimeInterval(60), now: t0.addingTimeInterval(262))
-        f.timeline.startTracking(at: t0)
+        // Standby from 0 s; tracking starts at 45 s and recovers the delay seen at 40 s.
         f.read(0, "RA 218 · Gate B12 · On time", [("Flight", "RA 218 to Lisbon"), ("Gate", "B12"), ("Status", "On time"), ("Departs", "14:40")])
         f.read(40, "RA 218 · Gate B12 · Delayed", [("Flight", "RA 218 to Lisbon"), ("Gate", "B12"), ("Status", "Delayed"), ("Departs", "15:05")])
+        f.timeline.startTracking(at: t0.addingTimeInterval(45))
         f.read(120, "RA 218 · Gate B18 · Delayed", [("Flight", "RA 218 to Lisbon"), ("Gate", "B18"), ("Status", "Delayed"), ("Departs", "15:05")])
         f.read(250, "RA 218 · Gate B18 · Boarding", [("Flight", "RA 218 to Lisbon"), ("Gate", "B18"), ("Status", "Boarding"), ("Departs", "15:05")])
         if let first = f.timeline.updates.first(where: { $0.title.contains("Gate") }) { f.bookmarked.insert(first.id) }
@@ -64,10 +65,10 @@ struct Fixture {
 
     static let all = [flights, claudeTask, empty]
 
-    func monitorState(distance: GlanceSizing.Distance = .desk) -> MonitorState {
+    func monitorState(distance: GlanceSizing.Distance = .desk, cause: SwitchCause? = nil) -> MonitorState {
         MonitorState.build(appName: appName, timeline: timeline, store: store, awayAt: awayAt, lookback: .sinceAway,
                            minImportance: .normal, bookmarked: bookmarked,
                            live: .init(lastScreenChangeAt: now.addingTimeInterval(-2), lastReadAt: now.addingTimeInterval(-6)),
-                           glance: GlanceSizing(distance: distance.metres), now: now, format: Fixture.format)
+                           glance: GlanceSizing(distance: distance.metres), now: now, cause: cause, format: Fixture.format)
     }
 }

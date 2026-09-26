@@ -37,7 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMainMenu()
         buildBar()
-        hotKey = HotKey { [weak self] in self?.model.toggleMonitoring() }
+        hotKey = HotKey { [weak self] in self?.model.toggleMonitoring(cause: .hotkey) }
         // Developer hook for scripted tests: posting this distributed notification
         // presses Step away / I'm back.
         DistributedNotificationCenter.default().addObserver(
@@ -122,6 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         bar.isMovableByWindowBackground = true
         let actions = BarActions(
             chooseWindow: { [weak self] in self?.chooseWindow() },
+            explainCamera: { [weak self] agreed in self?.explainCamera(then: agreed) },
             // The bar is a non-activating panel: make it key so the Focus field gets typing.
             focusStarted: { [weak self] in self?.bar.makeKey() },
             openDashboards: { [weak self] in self?.openDashboards() },
@@ -217,6 +218,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .settings: showSettings()
         case .chooseWindow: chooseWindow()
         }
+    }
+
+    /// Informed consent before the camera is first used: what is checked, where, and
+    /// what is kept. macOS asks for the permission itself afterwards.
+    private func explainCamera(then agreed: @escaping () -> Void) {
+        let alert = NSAlert()
+        alert.messageText = "Switch automatically with the camera?"
+        alert.informativeText = """
+        Relay checks the camera about four times a second to see whether you are at the screen \
+        and facing it. Frames are analysed on this Mac and never saved or sent anywhere.
+
+        When you step away, the large view appears after about 3 seconds; when you return, the \
+        window comes back with a recap. A green camera icon on the bar shows when the camera is on. \
+        In a study session, only “present” and “away” are recorded.
+
+        You can pause it with I'm back or switch to Manual at any time.
+        """
+        alert.addButton(withTitle: "Use Camera")
+        alert.addButton(withTitle: "Not Now")
+        NSApp.activate()
+        if alert.runModal() == .alertFirstButtonReturn { agreed() }
     }
 
     private func openPrivacy(_ pane: String) {

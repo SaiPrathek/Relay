@@ -81,3 +81,21 @@ public struct PrimaryButtonStyle: ButtonStyle {
             .contentShape(Capsule())
     }
 }
+
+/// An outlined button in the accent colour, for a secondary action next to a primary one.
+public struct SecondaryButtonStyle: ButtonStyle {
+    var height: CGFloat
+    public init(height: CGFloat = Theme.minTarget) { self.height = height }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12, weight: .semibold))
+            .padding(.horizontal, 14)
+            .frame(minHeight: height)
+            .foregroundStyle(Color.accentColor)
+            .background(Capsule().fill(Color.accentColor.opacity(configuration.isPressed ? 0.18 : 0.08)))
+            .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.8), lineWidth: 1.5))
+            .padding(2)
+            .contentShape(Capsule())
+    }
+}

@@ -47,6 +47,10 @@ public struct MonitorState: Equatable, Sendable {
     public var beforeLeaving: [ChangeItem]
     public var footer: [String]
     public var sizes: Sizes
+    /// Why the view switched, e.g. "Switched because the camera didn't see you at the screen".
+    public var reason: String?
+    /// The camera switched: offer "I'm still here".
+    public var canUndo: Bool
 
     public struct Sizes: Equatable, Sendable {
         public var hero: Double
@@ -64,9 +68,11 @@ public struct MonitorState: Equatable, Sendable {
 
     public static func build(appName: String, timeline: Timeline, store: SnapshotStore, awayAt: Date?,
                              lookback: Lookback, minImportance: Importance, bookmarked: Set<UUID>,
-                             live: Live, glance: GlanceSizing, now: Date,
+                             live: Live, glance: GlanceSizing, now: Date, cause: SwitchCause? = nil,
                              format: TimeFormatting = TimeFormatting()) -> MonitorState {
-        let sessionStart = timeline.trackingStartedAt ?? .distantPast
+        // The session includes what was recovered from the thirty seconds before tracking.
+        let sessionStart = min(timeline.trackingStartedAt ?? .distantPast,
+                               timeline.updates.first { $0.beforeTracking == true }?.at ?? .distantFuture)
         let start = lookback.start(now: now, awayAt: awayAt) ?? sessionStart
         let session = timeline.updates.filter { $0.at >= sessionStart }
         let main = mainChange(session, since: start)
@@ -97,7 +103,9 @@ public struct MonitorState: Equatable, Sendable {
             whileAway: listed.filter { $0.at >= split }.map(item),
             beforeLeaving: listed.filter { $0.at < split }.map(item),
             footer: footer(live, now: now),
-            sizes: Sizes(glance))
+            sizes: Sizes(glance),
+            reason: cause.map { "Switched because \($0.reason)" },
+            canUndo: cause == .camera)
     }
 
     /// The change to lead with: the most important one since `start`, the newest
