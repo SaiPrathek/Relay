@@ -11,6 +11,7 @@ Changed regions: 128×80 brightness grid, compared with the previous frame
 FrameTrigger ─ waits for the page to settle (0.4 s; at most 3 s)
   │            learns background noise (areas changing on most events)
   │            heartbeat (120 s) and rate limit for other changes (30 s)
+  │            a new page = one frame changing ≥ 40% of the window
   ├─ change touches a known field ──► Text read: Apple Vision, whole window (~0.1–0.2 s)
   │                                    Layout.read → value per field, or "unreadable"
   └─ first read / big change / other change / check / heartbeat
@@ -21,10 +22,12 @@ FrameTrigger ─ waits for the page to settle (0.4 s; at most 3 s)
 SnapshotStore ─ model readings commit at once
   │             text reads commit after K agreeing reads (default 2)
   │             a newer text value is never undone by an older model reading
+  │             important text changes get an immediate model check; routine ones wait
   ▼
 ChangeDetector ─ field-by-field comparison → updates rated action / important / normal
   ▼
-Timeline (updates) ─► large view: "changed in the last N", with "was X" on each field
+Timeline (updates) ─► large view: "changed in the last N", with "was X" on each field;
+                  │                routine updates to one field merged into one row
                   ─► recap on return (condensed; "just before you left")
                   ─► session files: snapshots.jsonl, changes.jsonl, session.json
 ```
