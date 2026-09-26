@@ -526,3 +526,31 @@ The user also wanted changes to be saved and exported.
 **Not done:** Settings and History were updated in place rather than moved to RelayUI, so they are not in the renders.
 
 **For the paper.** Method section: counterbalancing, instruments and measures, all implemented in code that is tested and shared between data collection and analysis.
+
+## I-25 · Evaluation materials and an analysis pipeline (2026-09-26)
+
+**What was added.**
+- `docs/evaluation/PROTOCOL.md`:
+  - within-subjects design, 3 conditions, a balanced Latin square, 12 participants;
+  - hypotheses H1–H4;
+  - independent, dependent and controlled variables;
+  - tasks, procedure, pilot, ethics.
+- `HEURISTIC.md`: Nielsen's 10 heuristics, before and after the overhaul, with severities. The 3 remaining issues are listed.
+- `WALKTHROUGH.md`: a cognitive walkthrough of first use. It found 2 failure risks: reopening after permission is granted, and the default viewing distance.
+- `analysis/analyze.py`, which reads the console's measures CSV and the SUS/TLX entries in study.jsonl, then gives:
+  - descriptive statistics with 95% CIs;
+  - a one-way repeated-measures ANOVA with partial η², and the Friedman test;
+  - paired t-tests and Wilcoxon tests with Holm correction;
+  - box plots and a Markdown report.
+
+**Evidence.**
+- The pipeline runs end to end on synthetic data (12 participants, labelled SYNTHETIC in the output).
+- The repeated-measures ANOVA was checked against a regression computed independently (subject + condition versus subject only): F = 23.857147 from both.
+- `statsmodels` is not installed, so the ANOVA is computed directly.
+
+**Not done.**
+- No participants have been run.
+- The heuristic evaluation has only one evaluator.
+- The onboarding sheet suggested by the walkthrough has not been built.
+
+**For the paper.** The evaluation section: method, instruments and analysis plan, ready before data collection.
