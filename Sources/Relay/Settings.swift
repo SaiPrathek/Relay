@@ -93,6 +93,14 @@ final class Settings: ObservableObject {
     /// Extra text scaling for every Relay screen (macOS apps do not get Dynamic Type).
     @Published var textScale: Double { didSet { defaults.set(textScale, forKey: "textScale") } }
 
+    /// While away, notify for changes at or above this importance (nil: never).
+    @Published var notifyLevel: Importance? {
+        didSet { defaults.set(notifyLevel?.rawValue ?? "off", forKey: "notifyLevel") }
+    }
+
+    /// The first-run guide was dismissed.
+    @Published var onboarded: Bool { didSet { defaults.set(onboarded, forKey: "onboarded") } }
+
     /// The user has seen how the camera is used, before the system prompt.
     @Published var cameraExplained: Bool { didSet { defaults.set(cameraExplained, forKey: "cameraExplained") } }
 
@@ -127,6 +135,9 @@ final class Settings: ObservableObject {
         viewingDistance = d.string(forKey: "viewingDistance").flatMap(GlanceSizing.Distance.init(rawValue:)) ?? .desk
         textScale = number("textScale", 1)
         cameraExplained = d.bool(forKey: "cameraExplained")
+        onboarded = d.bool(forKey: "onboarded")
+        let notify = d.string(forKey: "notifyLevel")
+        notifyLevel = notify == "off" ? nil : notify.flatMap(Importance.init(rawValue:)) ?? .action
         hasAPIKey = apiKey() != nil
     }
 
@@ -145,8 +156,11 @@ final class Settings: ObservableObject {
         return nil
     }
 
-    func setAPIKey(_ key: String) {
-        Keychain.save(key.trimmingCharacters(in: .whitespacesAndNewlines))
+    /// Returns false when the Keychain did not store it, so "Saved" is never shown falsely.
+    @discardableResult
+    func setAPIKey(_ key: String) -> Bool {
+        let saved = Keychain.save(key.trimmingCharacters(in: .whitespacesAndNewlines))
         hasAPIKey = apiKey() != nil
+        return saved
     }
 }

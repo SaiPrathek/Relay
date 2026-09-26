@@ -800,7 +800,7 @@ private func box(_ text: String, _ x: Double, _ y: Double, _ w: Double = 0.05, _
         #expect(s.hero?.age == "25 s ago")
         #expect(s.whileAway.map(\.title) == ["tick", "failed"])
         #expect(s.beforeLeaving.map(\.title) == ["before"])
-        #expect(s.whileAway[0].isNew && !s.whileAway[1].isNew)
+        #expect(s.whileAway.allSatisfy(\.isNew) && !s.beforeLeaving[0].isNew && s.newCount == 2)
         #expect(s.headline == "Waiting for the first reading…")
         #expect(s.whileAway[1].spoken == "Needs action, failed, 13:47:10")
     }

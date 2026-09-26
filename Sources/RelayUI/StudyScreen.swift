@@ -155,7 +155,7 @@ public struct StudyScreen: View {
                             Text(row.kind).fontWeight(.medium)
                             Text(row.detail).foregroundStyle(.secondary).lineLimit(1)
                         }
-                        .font(.system(size: 11))
+                        .scaledFont(11)
                     }
                     if state.recent.isEmpty { Text("Nothing recorded yet.").font(.callout).foregroundStyle(.secondary) }
                 }
@@ -191,7 +191,7 @@ public struct StudyScreen: View {
             Text("System Usability Scale: 1 = strongly disagree, 5 = strongly agree.").font(.callout).foregroundStyle(.secondary)
             ForEach(Array(Questionnaires.susItems.enumerated()), id: \.offset) { i, item in
                 HStack {
-                    Text("\(i + 1). \(item)").font(.system(size: 12)).frame(maxWidth: .infinity, alignment: .leading)
+                    Text("\(i + 1). \(item)").scaledFont(12).frame(maxWidth: .infinity, alignment: .leading)
                     Picker("", selection: Binding(get: { b.sus.wrappedValue[i] }, set: { b.sus.wrappedValue[i] = $0 })) {
                         ForEach(1...5, id: \.self) { Text("\($0)").tag($0) }
                     }

@@ -5,7 +5,9 @@ import SwiftUI
 
 /// A borderless panel that floats above other apps without taking focus from them.
 final class FloatingPanel: NSPanel {
-    init(level: NSWindow.Level) {
+    /// `allSpaces`: the control bar follows the user to every Space; the away view and
+    /// recap belong to the watched window and stay on its Space.
+    init(level: NSWindow.Level, allSpaces: Bool = true) {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                    backing: .buffered, defer: false)
         isFloatingPanel = true
@@ -15,7 +17,8 @@ final class FloatingPanel: NSPanel {
         backgroundColor = .clear
         isOpaque = false
         hasShadow = true
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        collectionBehavior = allSpaces ? [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+                                       : [.fullScreenAuxiliary, .moveToActiveSpace]
     }
 
     override var canBecomeKey: Bool { true }
@@ -28,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let focusForm = FocusForm()
     private var monitorPanel: FloatingPanel?
     private var recapPanel: FloatingPanel?
+    private var onboardingPanel: FloatingPanel?
     private var settingsWindow: NSWindow?
     private var studyWindow: NSWindow?
     private var historyWindow: NSWindow?
@@ -38,17 +42,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         installMainMenu()
         buildBar()
         hotKey = HotKey { [weak self] in self?.model.toggleMonitoring(cause: .hotkey) }
+        if hotKey?.registered == false {
+            model.problem = Problem(message: "Another app is using ⌥⇧R, so the shortcut will not work. Use the Step away button.")
+        }
         // Developer hook for scripted tests: posting this distributed notification
         // presses Step away / I'm back.
-        DistributedNotificationCenter.default().addObserver(
+        // Only when launched with --dev, so no other process can switch the view.
+        if CommandLine.arguments.contains("--dev") { DistributedNotificationCenter.default().addObserver(
             forName: Notification.Name("edu.cse518.relay.toggle"), object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.model.toggleMonitoring() }
-        }
+        } }
         model.onMonitoringChanged = { [weak self] on in self?.setMonitorVisible(on) }
         model.onRecapChanged = { [weak self] recap in self?.showRecap(recap) }
         model.onTargetFrameChanged = { [weak self] in self?.positionOverlays() }
+        // The overlays belong to the watched window: hide them when it is on another Space.
+        model.onTargetVisibilityChanged = { [weak self] visible in
+            guard let self else { return }
+            for panel in [self.monitorPanel, self.recapPanel].compactMap({ $0 }) where panel.contentView != nil {
+                if visible { self.showAboveTarget(panel) } else { panel.orderOut(nil) }
+            }
+        }
         model.onSessionEnded = { [weak self] summary in self?.showSummary(summary) }
         checkScreenPermission()
+        if !model.settings.onboarded { showOnboarding() }
         watchFromLaunchArguments()
     }
 
@@ -123,8 +139,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let actions = BarActions(
             chooseWindow: { [weak self] in self?.chooseWindow() },
             explainCamera: { [weak self] agreed in self?.explainCamera(then: agreed) },
-            // The bar is a non-activating panel: make it key so the Focus field gets typing.
-            focusStarted: { [weak self] in self?.bar.makeKey() },
+            // The bar is a non-activating panel: make it key so the Focus field gets typing,
+            // then put the cursor in the field once SwiftUI has drawn it.
+            focusStarted: { [weak self] in
+                guard let bar = self?.bar else { return }
+                bar.makeKey()
+                DispatchQueue.main.async {
+                    if let field = bar.contentView.flatMap(Self.firstTextField) { bar.makeFirstResponder(field) }
+                }
+            },
+            focusEnded: { [weak self] in
+                // Ordering the panel out and back in hands key status back to the other app.
+                guard let bar = self?.bar else { return }
+                bar.makeFirstResponder(nil)
+                bar.orderOut(nil)
+                bar.orderFrontRegardless()
+            },
             openDashboards: { [weak self] in self?.openDashboards() },
             openStudy: { [weak self] in self?.showStudy() },
             openHistory: { [weak self] in self?.showHistory() },
@@ -149,7 +179,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         bar.setFrameAutosaveName("RelayBar")
+        // The bar grows when the Focus field or a problem appears: keep it on screen.
+        NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: bar, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.keepBarOnScreen() }
+        }
         bar.orderFrontRegardless()
+    }
+
+    /// The first-run guide, above the bar, with a live check that reading works.
+    private func showOnboarding() {
+        let form = OnboardingForm()
+        let panel = FloatingPanel(level: .statusBar)
+        let host = NSHostingController(rootView: OnboardingHost(form: form, openSettings: { [weak self] in self?.showSettings() },
+                                                                 done: { [weak self] in
+            self?.model.settings.onboarded = true
+            self?.onboardingPanel?.orderOut(nil)
+            self?.onboardingPanel = nil
+        }))
+        host.sizingOptions = .preferredContentSize
+        panel.contentViewController = host
+        let size = host.view.fittingSize
+        panel.setContentSize(size)
+        panel.setFrameOrigin(NSPoint(x: bar.frame.midX - size.width / 2, y: bar.frame.maxY + 12))
+        onboardingPanel = panel
+        panel.orderFrontRegardless()
+        let settings = model.settings
+        Task { @MainActor in
+            form.problem = .some(settings.backend == .local ? await ScreenReader.checkLocal(model: settings.localModel)
+                                     : (settings.hasAPIKey ? nil : "Add an Anthropic API key in Settings."))
+            self.keepPanelOnScreen(panel)
+        }
+        keepPanelOnScreen(panel)
+    }
+
+    private func keepPanelOnScreen(_ panel: NSPanel) {
+        guard let visible = (panel.screen ?? NSScreen.main)?.visibleFrame else { return }
+        var f = panel.frame
+        f.origin.x = min(max(f.origin.x, visible.minX), visible.maxX - f.width)
+        f.origin.y = min(max(f.origin.y, visible.minY), visible.maxY - f.height)
+        panel.setFrame(f, display: true)
+    }
+
+    private func keepBarOnScreen() {
+        guard let visible = (bar.screen ?? NSScreen.main)?.visibleFrame else { return }
+        var frame = bar.frame
+        frame.origin.x = min(max(frame.origin.x, visible.minX), visible.maxX - frame.width)
+        frame.origin.y = min(max(frame.origin.y, visible.minY), visible.maxY - frame.height)
+        if frame != bar.frame { bar.setFrame(frame, display: true) }
+    }
+
+    static func firstTextField(_ view: NSView) -> NSTextField? {
+        if let field = view as? NSTextField, field.isEditable { return field }
+        for sub in view.subviews { if let found = firstTextField(sub) { return found } }
+        return nil
     }
 
     /// Lists windows the way the screenshot toolbar does, grouped by app.
@@ -252,37 +334,61 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func setMonitorVisible(_ visible: Bool) {
         guard visible else {
             monitorPanel?.orderOut(nil)
+            // Released while hidden, so it stops refreshing in the background.
+            monitorPanel?.contentView = nil
             return
         }
-        if monitorPanel == nil {
-            let panel = FloatingPanel(level: .floating)
-            panel.hasShadow = false
+        let panel = monitorPanel ?? FloatingPanel(level: .floating, allSpaces: false)
+        panel.hasShadow = false
+        if panel.contentView == nil {
             panel.contentView = NSHostingView(rootView: MonitorHost(
                 model: model, settings: model.settings, sessions: model.sessions) { [weak self] in
                 self?.model.toggleMonitoring()
             })
-            monitorPanel = panel
         }
+        monitorPanel = panel
         positionOverlays()
-        monitorPanel?.orderFrontRegardless()
+        showAboveTarget(panel)
         bar.orderFrontRegardless()
     }
 
+    /// Orders an overlay just above the watched window rather than above every window,
+    /// so it never hides what the user is doing in another app.
+    private func showAboveTarget(_ panel: NSPanel) {
+        if let id = model.target?.windowID {
+            panel.level = .normal
+            panel.order(.above, relativeTo: Int(id))
+        } else {
+            panel.orderFrontRegardless()
+        }
+    }
+
     private func showRecap(_ recap: Recap?) {
-        guard let recap else {
+        guard recap != nil else {
             recapPanel?.orderOut(nil)
             recapPanel = nil
             return
         }
-        let panel = recapPanel ?? FloatingPanel(level: .floating)
+        let panel = recapPanel ?? FloatingPanel(level: .floating, allSpaces: false)
+        let screen = screenOfTarget()
         let host = NSHostingController(rootView: RecapHost(
-            recap: recap, model: model, sessions: model.sessions,
+            model: model, sessions: model.sessions, maxListHeight: (screen?.visibleFrame.height ?? 800) * 0.5,
+            onResize: { [weak self] in self?.positionOverlays() },
             onDismiss: { [weak self] in self?.model.dismissRecap() }))
         host.sizingOptions = .preferredContentSize
         panel.contentViewController = host
         recapPanel = panel
         positionOverlays()
-        panel.orderFrontRegardless()
+        showAboveTarget(panel)
+    }
+
+    /// The screen showing most of the watched window.
+    private func screenOfTarget() -> NSScreen? {
+        guard let area = model.target?.appKitFrame else { return NSScreen.main }
+        return NSScreen.screens.max { a, b in
+            let x = a.frame.intersection(area), y = b.frame.intersection(area)
+            return (x.isNull ? 0 : x.width * x.height) < (y.isNull ? 0 : y.width * y.height)
+        }
     }
 
     /// The monitoring view covers the watched window; the recap sits at its top-right.
@@ -295,11 +401,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ? NSRect(x: area.minX, y: area.minY + 3, width: area.width, height: area.height - 3) : area
         monitorPanel?.setFrame(cover, display: true)
         if let recapPanel, let size = recapPanel.contentViewController?.view.fittingSize {
-            let visible = NSScreen.screens.first { $0.frame.intersects(area) }?.visibleFrame ?? area
-            var origin = NSPoint(x: area.maxX - size.width - 20, y: area.maxY - size.height - 20)
+            let visible = screenOfTarget()?.visibleFrame ?? area
+            let height = min(size.height, visible.height - 20)
+            var origin = NSPoint(x: area.maxX - size.width - 20, y: area.maxY - height - 20)
             origin.x = min(max(origin.x, visible.minX + 10), visible.maxX - size.width - 10)
-            origin.y = min(max(origin.y, visible.minY + 10), visible.maxY - size.height - 10)
-            recapPanel.setFrame(NSRect(origin: origin, size: size), display: true)
+            origin.y = min(max(origin.y, visible.minY + 10), visible.maxY - height - 10)
+            recapPanel.setFrame(NSRect(origin: origin, size: NSSize(width: size.width, height: height)), display: true)
         }
     }
 

@@ -39,9 +39,8 @@ struct SettingsView: View {
                                 prompt: Text(settings.hasAPIKey ? "Saved in Keychain" : "sk-ant-…"))
                     HStack {
                         Button("Save Key") {
-                            settings.setAPIKey(form.key)
+                            form.saved = settings.setAPIKey(form.key)
                             form.key = ""
-                            form.saved = true
                         }
                         .disabled(form.key.trimmingCharacters(in: .whitespaces).isEmpty)
                         if settings.hasAPIKey {
@@ -119,6 +118,11 @@ struct SettingsView: View {
                     Text("Action needed only").tag(Importance.action)
                 }
                 Toggle("Keep the window updating while away", isOn: $settings.keepWindowLive)
+                Picker("Notify me while away", selection: $settings.notifyLevel) {
+                    Text("Needs action").tag(Importance?.some(.action))
+                    Text("Important and needs action").tag(Importance?.some(.important))
+                    Text("Never").tag(Importance?.none)
+                }
             } header: {
                 Text("Large view")
             } footer: {

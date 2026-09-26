@@ -7,7 +7,18 @@ public enum Theme {
     public static let spacing: CGFloat = 8
     public static let radius: CGFloat = 10
     public static let cardFill = Color(nsColor: .controlBackgroundColor)
-    public static let groupFill = Color.primary.opacity(0.05)
+    public static let groupFill = Color(nsColor: NSColor(name: nil) { appearance in
+        // Stronger when the user asks for more contrast.
+        let high = appearance.bestMatch(from: [.accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua]) != nil
+        let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return (dark ? NSColor.white : NSColor.black).withAlphaComponent(high ? 0.14 : 0.05)
+    })
+    /// Orange dark enough for text on a light background (WCAG AA, 4.5:1); the system
+    /// orange is kept for symbols and for dark mode.
+    public static let importantText = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .systemOrange
+            : NSColor(red: 0.70, green: 0.33, blue: 0.0, alpha: 1)
+    })
     public static let separator = Color(nsColor: .separatorColor)
     /// Smallest clickable size (Apple's HIG minimum for pointer targets is about 28 pt;
     /// frequent actions use 44).
@@ -36,6 +47,21 @@ extension EnvironmentValues {
     public var textScale: CGFloat {
         get { self[TextScaleKey.self] }
         set { self[TextScaleKey.self] = newValue }
+    }
+}
+
+/// A fixed-size system font scaled by the user's text size setting.
+struct ScaledFont: ViewModifier {
+    let size: CGFloat
+    let weight: Font.Weight
+    @Environment(\.textScale) private var scale
+    func body(content: Content) -> some View { content.font(.system(size: size * scale, weight: weight)) }
+}
+
+public extension View {
+    /// Every Relay screen uses this, so Settings › Display › Text size applies everywhere.
+    func scaledFont(_ size: CGFloat, weight: Font.Weight = .regular) -> some View {
+        modifier(ScaledFont(size: size, weight: weight))
     }
 }
 

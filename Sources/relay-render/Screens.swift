@@ -25,6 +25,16 @@ enum Screens {
         }
     }
     let task = Fixture.claudeTask
+    renders.add("monitor-stale-light", scheme: .light, size: CGSize(width: 1100, height: 760),
+                MonitorScreen(state: Fixture.flights.monitorState(problem: "Ollama is not running."), onReturn: {}, onBookmark: { _ in }))
+    renders.add("monitor-filtered-light", scheme: .light, size: CGSize(width: 1100, height: 760),
+                MonitorScreen(state: Fixture.markets.monitorState(minImportance: .action), onReturn: {}, onBookmark: { _ in }))
+    for scheme in Offscreen.Scheme.allCases {
+        for (name, problem) in [("checking", String??.none), ("ready", .some(nil)), ("problem", .some("Ollama is not running. Open the Ollama app, or switch to Claude in Settings."))] {
+            renders.add("onboarding-\(name)-\(scheme.rawValue)", scheme: scheme,
+                        OnboardingCard(readingProblem: problem, onOpenSettings: {}, onDone: {}))
+        }
+    }
     renders.add("monitor-camera-switch-light", scheme: .light, size: CGSize(width: 1100, height: 760),
                 MonitorScreen(state: Fixture.flights.monitorState(cause: .camera), onReturn: {}, onBookmark: { _ in }))
     renders.add("monitor-claude-task-room-light", scheme: .light, size: CGSize(width: 1400, height: 900),

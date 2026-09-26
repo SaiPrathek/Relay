@@ -39,7 +39,14 @@ final class HistoryForm: ObservableObject {
     @Published private(set) var snapshots: [Snapshot] = []
     @Published private(set) var changes: [RelayUpdate] = []
 
+    @Published private(set) var saved: [(session: SessionInfo, update: RelayUpdate)] = []
+
+    func loadSaved(_ sessions: SessionStore) {
+        saved = sessions.saved()
+    }
+
     func load(_ sessions: SessionStore) {
+        loadSaved(sessions)
         guard let id = selection, id != Self.saved else { return }
         snapshots = sessions.snapshots(of: id)
         changes = sessions.changes(of: id)
@@ -84,12 +91,15 @@ struct HistoryView: View {
         .frame(minWidth: 820, minHeight: 520)
         .onAppear { sessions.reload(); form.load(sessions) }
         .onChange(of: form.selection) { form.load(sessions) }
+        // Saved items are read from disk only when the list of sessions or bookmarks changes,
+        // not on every recorded change.
+        .onChange(of: sessions.sessions.map(\.bookmarks)) { form.loadSaved(sessions) }
     }
 
     // MARK: Saved changes
 
     private var savedList: some View {
-        let saved = sessions.saved()
+        let saved = form.saved
         return VStack(alignment: .leading, spacing: 0) {
             Text("Saved changes").font(.title2.weight(.semibold)).padding([.horizontal, .top], 18)
             Text("Changes you starred in the large view, the recap or a session.")
@@ -156,17 +166,10 @@ struct HistoryView: View {
         .padding(18)
     }
 
+    /// The same row as the large view and the recap (consistency).
     private func changeRow(_ update: RelayUpdate, bookmarked: Bool, session: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: ImportanceStyle(update.importance).symbol).foregroundStyle(ImportanceStyle(update.importance).color)
-                .font(.system(size: update.importance == .normal ? 6 : 11)).frame(width: 14).accessibilityLabel(update.importance.label)
-            Text(update.at.formatted(.dateTime.hour().minute().second())).monospacedDigit().foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(update.title)
-                if !update.detail.isEmpty { Text(update.detail).font(.caption).foregroundStyle(.secondary) }
-            }
-            Spacer()
-            BookmarkButton(on: bookmarked) { sessions.toggleBookmark(update.id, in: session) }
+        ChangeRow(ChangeItem(update, time: TimeFormatting().clock(update.at), bookmarked: bookmarked), titleSize: 13, rail: false) {
+            _ in sessions.toggleBookmark(update.id, in: session)
         }
     }
 

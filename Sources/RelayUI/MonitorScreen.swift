@@ -22,20 +22,32 @@ public struct MonitorScreen: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            header
-            hero
-            if !state.fields.isEmpty {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 10, alignment: .top)], alignment: .leading, spacing: 10) {
-                    ForEach(state.fields) { FieldTile($0, valueSize: state.sizes.body * scale) }
+        GeometryReader { geo in
+            // Glance sizes come from the viewing distance, capped so they always fit the
+            // window: the main change at most a fifth of its height, body text a twelfth.
+            let hero = min(state.sizes.hero * scale, geo.size.height / 5, geo.size.width / 12)
+            let body = min(state.sizes.body * scale, geo.size.height / 12, geo.size.width / 20)
+            let caption = min(max(state.sizes.caption * scale, 12), body)
+            VStack(alignment: .leading, spacing: 18) {
+                header
+                if let stale = state.stale { staleBanner(stale, size: max(body * 0.8, 16)) }
+                heroView(size: hero, caption: caption, body: body)
+                if !state.fields.isEmpty {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: max(190, body * 7)), spacing: 10, alignment: .top)],
+                              alignment: .leading, spacing: 10) {
+                        ForEach(state.fields) { FieldTile($0, valueSize: body) }
+                    }
+                    .relayTarget("fields")
+                    if state.moreFields > 0 {
+                        Text("+\(state.moreFields) more facts in History").font(.system(size: 12)).foregroundStyle(.secondary)
+                    }
                 }
-                .relayTarget("fields")
+                changes(rowSize: max(15 * scale, min(body * 0.7, 28)))
+                footer
             }
-            changes
-            footer
+            .padding(28)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .padding(28)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Color(nsColor: .windowBackgroundColor))
         .relayScreen()
     }
@@ -65,50 +77,77 @@ public struct MonitorScreen: View {
                 }
             }
             .buttonStyle(PrimaryButtonStyle(height: 48))
+            .accessibilityLabel("I'm back")
             .keyboardShortcut(.cancelAction)
             .accessibilityHint("Shows the watched window again, with a recap")
             .relayTarget("imBack")
         }
     }
 
-    private var hero: some View {
+    private func staleBanner(_ text: String, size: CGFloat) -> some View {
+        Label(text, systemImage: "exclamationmark.arrow.triangle.2.circlepath")
+            .font(.system(size: size, weight: .semibold))
+            .foregroundStyle(.orange)
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Color.orange.opacity(0.12)))
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func heroView(size: CGFloat, caption: CGFloat, body: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             if let hero = state.hero {
                 HStack(spacing: 10) {
-                    ImportanceBadge(hero.importance)
-                    Text(hero.age).font(.system(size: 13)).foregroundStyle(.secondary)
+                    if hero.isOld {
+                        Text("LAST CHANGE").font(.system(size: caption * 0.85, weight: .bold)).tracking(0.5).foregroundStyle(.secondary)
+                    } else {
+                        ImportanceBadge(hero.importance, size: caption * 0.85)
+                    }
+                    Text(hero.age).font(.system(size: caption)).foregroundStyle(.secondary)
+                    if state.newCount > 0 {
+                        Text("\(state.newCount) new").font(.system(size: caption, weight: .semibold)).foregroundStyle(Color.accentColor)
+                    }
                 }
                 Text(hero.title)
-                    .font(.system(size: state.sizes.hero * scale, weight: .semibold))
-                    .lineLimit(3).minimumScaleFactor(0.5)
+                    .font(.system(size: hero.isOld ? size * 0.7 : size, weight: .semibold))
+                    .foregroundStyle(hero.isOld ? .secondary : .primary)
+                    .lineLimit(2).minimumScaleFactor(0.6)
                     .accessibilityAddTraits(.isHeader)
             }
             Text(state.headline)
-                .font(.system(size: (state.hero == nil ? state.sizes.hero : state.sizes.body) * scale,
-                              weight: state.hero == nil ? .semibold : .regular))
+                .font(.system(size: state.hero == nil ? size : body, weight: state.hero == nil ? .semibold : .regular))
                 .foregroundStyle(state.hero == nil ? .primary : .secondary)
-                .lineLimit(2)
+                .lineLimit(2).minimumScaleFactor(0.7)
         }
         .relayTarget("hero")
     }
 
-    private var changes: some View {
+    private func changes(rowSize: CGFloat) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 if state.whileAway.isEmpty && state.beforeLeaving.isEmpty {
-                    Text("No changes yet. Everything that changes on screen will be listed here.")
+                    Text(state.hiddenByFilter > 0
+                         ? "\(state.hiddenByFilter) routine change\(state.hiddenByFilter == 1 ? " is" : "s are") hidden by your filter (Settings › Large view)."
+                         : "No changes yet. Everything that changes on screen will be listed here.")
                         .font(.system(size: 14)).foregroundStyle(.secondary)
                 }
-                section("While you were away", state.whileAway)
-                section("Before you left", state.beforeLeaving)
+                section("While you were away", state.whileAway, rowSize: rowSize)
+                section("Before you left", state.beforeLeaving, rowSize: rowSize)
+                if state.more > 0 {
+                    Text("+\(state.more) earlier change\(state.more == 1 ? "" : "s") in History")
+                        .font(.system(size: 12)).foregroundStyle(.secondary).padding(.top, 6)
+                }
+                if state.hiddenByFilter > 0, !(state.whileAway.isEmpty && state.beforeLeaving.isEmpty) {
+                    Text("\(state.hiddenByFilter) routine hidden by your filter")
+                        .font(.system(size: 12)).foregroundStyle(.secondary).padding(.top, 4)
+                }
             }
         }
-        .scrollIndicators(.never)
         .relayTarget("changes")
     }
 
     @ViewBuilder
-    private func section(_ title: String, _ items: [ChangeItem]) -> some View {
+    private func section(_ title: String, _ items: [ChangeItem], rowSize: CGFloat) -> some View {
         if !items.isEmpty {
             Text("\(title.uppercased())  \(items.count)")
                 .font(.system(size: 11, weight: .semibold)).tracking(0.8).foregroundStyle(.secondary)
@@ -116,7 +155,7 @@ public struct MonitorScreen: View {
                 .accessibilityAddTraits(.isHeader)
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(items) { item in
-                    ChangeRow(item, titleSize: 15 * scale, onBookmark: onBookmark)
+                    ChangeRow(item, titleSize: rowSize, onBookmark: onBookmark)
                     if item.id != items.last?.id { Divider().padding(.leading, 26) }
                 }
             }
@@ -131,8 +170,9 @@ public struct MonitorScreen: View {
 
     private var footer: some View {
         HStack(spacing: 6) {
-            Image(systemName: "dot.radiowaves.left.and.right").foregroundStyle(.green)
-            Text(state.footer.joined(separator: "  ·  ")).lineLimit(1)
+            Image(systemName: state.stale == nil ? "dot.radiowaves.left.and.right" : "exclamationmark.triangle.fill")
+                .foregroundStyle(state.stale == nil ? Color.green : Color.orange)
+            Text((state.footer + [state.scope]).joined(separator: "  ·  ")).lineLimit(1)
         }
         .font(.system(size: 12))
         .foregroundStyle(.secondary)

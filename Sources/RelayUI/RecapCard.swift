@@ -7,30 +7,52 @@ public struct RecapCard: View {
     let onBookmark: (UUID) -> Void
     let onDismiss: () -> Void
     @Binding var showEarlier: Bool
+    /// The list's largest height, from the screen the card is on.
+    var maxListHeight: CGFloat = 420
 
     public init(state: RecapState, showEarlier: Binding<Bool>, onBookmark: @escaping (UUID) -> Void,
-                onDismiss: @escaping () -> Void) {
+                onDismiss: @escaping () -> Void, maxListHeight: CGFloat = 420) {
         self.state = state
         _showEarlier = showEarlier
         self.onBookmark = onBookmark
         self.onDismiss = onDismiss
+        self.maxListHeight = maxListHeight
     }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Welcome back").font(.system(size: 20, weight: .semibold)).accessibilityAddTraits(.isHeader)
-                Text(state.summary).font(.system(size: 12)).foregroundStyle(.secondary)
+                HStack {
+                    Text("Welcome back").scaledFont(20, weight: .semibold).accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Button(action: onDismiss) {
+                        Image(systemName: "xmark").scaledFont(11, weight: .bold)
+                            .frame(width: Theme.minTarget, height: Theme.minTarget).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).foregroundStyle(.secondary)
+                    .help("Close").accessibilityLabel("Close recap")
+                    .keyboardShortcut(.cancelAction)
+                }
+                Text(state.summary).scaledFont(12).foregroundStyle(.secondary)
                 if let reason = state.reason {
-                    Label(reason, systemImage: "camera").font(.system(size: 11)).foregroundStyle(.secondary)
+                    Label(reason, systemImage: "camera").scaledFont(11).foregroundStyle(.secondary)
                 }
             }
             if state.during.isEmpty {
-                Label("Nothing changed while you were away.", systemImage: "checkmark.circle")
-                    .font(.system(size: 13)).foregroundStyle(.secondary)
+                Label(state.stillReading ? "Still reading the latest changes…" : "Nothing changed while you were away.",
+                      systemImage: state.stillReading ? "hourglass" : "checkmark.circle")
+                    .scaledFont(13).foregroundStyle(.secondary)
             } else {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(state.during) { ChangeRow($0, titleSize: 13, onBookmark: onBookmark) }
+                // Scrolls when long, so the card never runs off the screen.
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(state.during) { ChangeRow($0, titleSize: 13, onBookmark: onBookmark) }
+                    }
+                }
+                .frame(maxHeight: maxListHeight)
+                .fixedSize(horizontal: false, vertical: state.during.count <= 6)
+                if state.stillReading {
+                    Label("Still reading…", systemImage: "hourglass").scaledFont(11).foregroundStyle(.secondary)
                 }
             }
             if !state.earlier.isEmpty {
@@ -39,7 +61,7 @@ public struct RecapCard: View {
                         ForEach(state.earlier) { ChangeRow($0, titleSize: 12, onBookmark: onBookmark) }
                     }
                 } label: {
-                    Text("Just before you left (\(state.earlier.count))").font(.system(size: 12)).foregroundStyle(.secondary)
+                    Text("Just before you left (\(state.earlier.count))").scaledFont(12).foregroundStyle(.secondary)
                 }
             }
             HStack {

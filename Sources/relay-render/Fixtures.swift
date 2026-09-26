@@ -57,18 +57,33 @@ struct Fixture {
         return f
     }()
 
+    /// A price that ticks without anything important happening.
+    static let markets: Fixture = {
+        var f = Fixture(name: "markets", appName: "Google Chrome", awayAt: t0.addingTimeInterval(20), now: t0.addingTimeInterval(200))
+        f.timeline.startTracking(at: t0)
+        var price = 182.40
+        f.read(0, "ACME · $182.40", [("Price", "$182.40"), ("Alert", "above $185 · not triggered")])
+        for i in 1...6 {
+            price += 0.35
+            f.read(Double(i) * 25, String(format: "ACME · $%.2f", price), [("Price", String(format: "$%.2f", price)), ("Alert", "above $185 · not triggered")])
+        }
+        return f
+    }()
+
     static let empty: Fixture = {
         var f = Fixture(name: "empty", appName: "Google Chrome", awayAt: t0.addingTimeInterval(5), now: t0.addingTimeInterval(8))
         f.timeline.startTracking(at: t0)
         return f
     }()
 
-    static let all = [flights, claudeTask, empty]
+    static let all = [flights, claudeTask, markets, empty]
 
-    func monitorState(distance: GlanceSizing.Distance = .desk, cause: SwitchCause? = nil) -> MonitorState {
+    func monitorState(distance: GlanceSizing.Distance = .desk, cause: SwitchCause? = nil, problem: String? = nil,
+                      minImportance: Importance = .normal) -> MonitorState {
         MonitorState.build(appName: appName, timeline: timeline, store: store, awayAt: awayAt, lookback: .sinceAway,
-                           minImportance: .normal, bookmarked: bookmarked,
-                           live: .init(lastScreenChangeAt: now.addingTimeInterval(-2), lastReadAt: now.addingTimeInterval(-6)),
+                           minImportance: minImportance, bookmarked: bookmarked,
+                           live: .init(lastScreenChangeAt: now.addingTimeInterval(-2), lastReadAt: now.addingTimeInterval(-6),
+                                       problem: problem),
                            glance: GlanceSizing(distance: distance.metres), now: now, cause: cause, format: Fixture.format)
     }
 }
