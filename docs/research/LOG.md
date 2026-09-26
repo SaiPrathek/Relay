@@ -313,3 +313,42 @@ The user also wanted changes to be saved and exported.
 - A key threat for any overlay that *replaces* a live view: the covered application may stop updating. The design must keep the source visible to the compositor.
 - A UX lesson: event-driven status needs different wording from polling status.
 - The end-to-end latency of about 2 s from event to update is a candidate headline number, to be measured properly in the evaluation.
+
+## I-19 · A simulated long-running coding task (2026-09-26, observation)
+
+**Setup.** Relay watched the Claude desktop app (manual mode, local `qwen3.5:9b`, lookback 30 s) while a scripted task ran: "Migrate payments-service to Swift 6", five phases with a key event about every 25 s: a build warning, a failed test, a fix, a re-run and completion. The script printed to a terminal panel inside the app, and the assistant also posted each event as a chat message. The run was done twice. Run 1 was stopped at 02:01, before the failure; run 2 covered the whole task. Sources: sessions `2026-09-26_01-57-24_Claude` and `2026-09-26_02-14-02_Claude`, and `study.jsonl`.
+
+**Evidence, run 2** (delay from the event being printed to the change being committed):
+
+| Event | Committed | Delay | Rated |
+|---|---|---|---|
+| Phase 1 → 2 → 3 → 4 | yes, each | 22 s, 18 s, 2 s | routine, routine, important |
+| Build warning (on screen ≈25 s) | **missed** | — | — |
+| Build succeeded | **missed** | — | — |
+| **Test failed** | yes, from on-screen text | 3 s | **routine** |
+| Fix, then 248/248 passed | yes | 28 s each | routine |
+| Task complete (`RUNNING → DONE`) | yes | 2 s | important |
+
+- **The key event was detected but not surfaced.** On return (away 147 s), the recap said "7 changes, 1 shown". The recap keeps every important and action update but only the latest routine one, so the test failure, rated routine, was dropped.
+- **The value flip-flopped.** "Tests run" went failed (06:18:09 UTC, text) → "96/248 passed" (model) → failed (06:18:34, text). The first guess was a race, but the diagnostics rule it out. The model read (14.6 s) used a frame captured at about 06:18:17, *after* the text commit, and `commitModel` already protects newer text values. The model simply chose the older "96/248" line, which was still on screen, while the text slot sat where the newest chat line landed. This is ambiguity about which line holds a field in a scrolling transcript (I-17), not staleness. It produced two spurious changes.
+- **Fields were saturated.** The model's four fields (Status, Progress, Files, Alert) were taken from the first reading. "Alert" held the app's own "Approaching session usage limit" banner for the whole run, so the warning never had a field to land in.
+- **Stale screen at start.** The first reading saw run 1's final screen (DONE, test failed). The next reading created a false important change: `Alert: Test failed → usage limit; DONE → RUNNING`.
+- **It read the chat, not the terminal.** Text reads matched the assistant's chat messages, not the terminal. ✔/❌ became `v`/`X`, and a field was clipped mid-word (`ory (412 files) [02:14:05] PHASE 1/5`).
+- **Run 1: the app's own status line.** 17 changes rated important in the first 30 s were the app's live status line ticking ("12s • 74 tokens • Thinking…"). A misspelled reading, "Runhing toolsaude", counted as one of them. The warning was also missed in run 1.
+
+**Outcome.**
+- **Fixed: rating by value.** `ChangeDetector.importance` now also looks at the words in a value, whatever the field is called.
+  - A failure word (failed, error, fatal, crashed, exception, cancelled) makes it an action. These are whole words, so "0 errors" does not match.
+  - A value that *starts* with done, complete, finished or succeeded, or contains "task complete" or "waiting for your", is an action. Completion is matched only at the start, so "Phase 2/5 done" stays routine.
+  - "warning", "deprecated" and "retrying" make it important.
+  - A unit test replays this run's values, and 55 tests pass. In this run, the failure and completion would have been actions and the warning line important. The recap keeps both actions. **Not yet verified live.** A live re-run (run 3, 15:28–15:35, new build, no chat mirroring, so only the terminal panel changed) recorded nothing: the Claude window delivered 0 changed frames for 5 min, even in "here" mode. The window was most likely covered or not frontmost, and Electron stops drawing covered windows (I-18). The away period was also ended by hand after 14 s. The test needs repeating with the Claude window visible.
+- **Dropped:** "never let a model reading replace a newer text commit". This protection already existed, and the flip-flop had a different cause (see above).
+- **Open:**
+  - A field keeps its value from the first reading, as with the stuck usage-limit Alert, which blocks new facts.
+  - The host app's own status line and banners.
+  - Which line holds a field in a scrolling transcript.
+  - Whether a warning shown for only 25 s gets a field at all.
+
+**For the paper.**
+- A second generality observation after I-17: agent and coding-task windows are a plausible use case, and the timing was good (2–28 s).
+- The failure mode is **rating, not detection**: the one event the user needed was seen within 3 s and then hidden by the importance rating and the lookback. This argues for evaluating recall of *surfaced* events, not detected ones.

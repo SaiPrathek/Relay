@@ -7,7 +7,15 @@ import Foundation
 /// changes (Claude does), those are used instead.
 public enum ChangeDetector {
     /// Values that ask the person to do something now.
-    static let actionWords = ["boarding", "final call", "gate closing", "triggered", "approval", "action required", "now boarding"]
+    static let actionWords = ["boarding", "final call", "gate closing", "triggered", "approval", "action required", "now boarding",
+                              "task complete", "waiting for your", "needs your"]
+    /// Whole words that mean something went wrong; "0 errors" does not match.
+    static let failureWords: Set<String> = ["failed", "failure", "fail", "error", "fatal", "crashed", "exception", "cancelled", "canceled"]
+    /// A value that starts with one of these means the job has finished ("DONE - waiting…");
+    /// "Phase 2/5 done" does not match.
+    static let finishedWords: Set<String> = ["done", "complete", "completed", "finished", "succeeded"]
+    /// Whole words that are worth knowing about soon whatever the field is called.
+    static let warningWords: Set<String> = ["warning", "warnings", "deprecated", "retrying"]
     /// Facts whose change is worth knowing about soon.
     /// Most telling first; also used to order several changes found together.
     static let importantLabels = ["alert", "score", "gate", "status", "delay", "departure", "estimated", "result", "phase", "state"]
@@ -67,6 +75,10 @@ public enum ChangeDetector {
     static func importance(label: String, value: String) -> Importance {
         let v = value.lowercased()
         if actionWords.contains(where: v.contains) { return .action }
+        let words = v.split { !$0.isLetter }.map(String.init)
+        if words.contains(where: failureWords.contains) { return .action }
+        if let first = words.first, finishedWords.contains(first) { return .action }
+        if words.contains(where: warningWords.contains) { return .important }
         let l = label.lowercased()
         return importantLabels.contains(where: l.contains) ? .important : .normal
     }
