@@ -2,6 +2,15 @@
 
 Last updated 2026-09-26. The design log (LOG.md) explains how this came about.
 
+**Targets.**
+
+| Target | Contents |
+|---|---|
+| `RelayCore` | Pure logic and view states (`ViewState/`), HCI models (`HCI/`: Fitts, Hick–Hyman, KLM, MHP, GlanceSizing), text entry (`TextEntry/`) and study tooling (`Study/`). |
+| `RelayUI` | Every screen as a pure SwiftUI view over a value state: MonitorScreen, RecapCard, ControlBar, FocusField, SummaryScreen and StudyScreen. |
+| `Relay` | The app. Thin hosts map `AppModel` to states and add live refresh and materials. |
+| `relay-render` | Draws every screen offscreen to `build/renders`, and writes the Fitts, Hick and KLM reports, the colour-vision variants and the Gestalt figure (I-21). |
+
 ```
 Chosen window
   │  ScreenCaptureKit SCStream, 0.2–4 frames/s; unchanged frames are never delivered
