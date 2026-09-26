@@ -96,7 +96,7 @@ final class WindowStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         let resized = content.map { c in lastContentSize.map { abs($0.width - c.width) > 1 || abs($0.height - c.height) > 1 } ?? false } ?? false
         if let content { lastContentSize = content.size }
         loggedFrames += 1
-        if loggedFrames <= 3 || loggedFrames % 40 == 0 {
+        if loggedFrames <= 2 {
             let area = dirty.reduce(0) { $0 + $1.width * $1.height }
             Diagnostics.log(String(format: "stream frame %dx%d content=%@ scale=%.1f changed=%.1f%% in %d runs",
                                    Int(width), Int(height), content.map { "\($0.size)" } ?? "-", scale, area * 100, dirty.count))

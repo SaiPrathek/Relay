@@ -55,7 +55,8 @@ public enum ChangeDetector {
             at: date,
             title: title,
             detail: changed.dropFirst().map(describe).joined(separator: " · "),
-            importance: lead.importance
+            importance: lead.importance,
+            field: lead.field.label
         )]
     }
 

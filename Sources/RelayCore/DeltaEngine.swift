@@ -68,8 +68,37 @@ public enum DeltaEngine {
     }
 
     /// The updates in a window, newest first, at or above `minimum` importance.
+    /// Routine updates to the same field (a price ticking) are merged into one that
+    /// spans the window, e.g. "Price: $182.40 → $185.23 · 12 updates"; important and
+    /// action updates are always kept one by one.
     public static func updates(_ updates: [RelayUpdate], since start: Date,
-                               minimum: Importance = .normal) -> [RelayUpdate] {
-        updates.filter { $0.at >= start && $0.importance.rank >= minimum.rank }.sorted { $0.at > $1.at }
+                               minimum: Importance = .normal, condense: Bool = true) -> [RelayUpdate] {
+        let inWindow = updates.filter { $0.at >= start && $0.importance.rank >= minimum.rank }.sorted { $0.at < $1.at }
+        guard condense else { return inWindow.reversed() }
+        var result: [RelayUpdate] = []
+        var routine: [String: [RelayUpdate]] = [:]
+        for update in inWindow {
+            if update.importance == .normal, let field = update.field {
+                routine[ChangeDetector.key(field), default: []].append(update)
+            } else {
+                result.append(update)
+            }
+        }
+        for (_, group) in routine {
+            guard group.count > 1, let first = group.first, var last = group.last else {
+                result.append(contentsOf: group)
+                continue
+            }
+            let from = first.title.range(of: ": ").flatMap { r in
+                first.title[r.upperBound...].components(separatedBy: " → ").first
+            }
+            let to = last.title.components(separatedBy: " → ").last
+            if let field = last.field, let from, let to {
+                last.title = "\(field): \(from) → \(to)"
+            }
+            last.detail = "\(group.count) updates"
+            result.append(last)
+        }
+        return result.sorted { $0.at > $1.at }
     }
 }

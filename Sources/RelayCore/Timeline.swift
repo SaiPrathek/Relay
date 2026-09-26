@@ -11,13 +11,17 @@ public struct RelayUpdate: Identifiable, Codable, Equatable, Sendable {
     public var title: String
     public var detail: String
     public var importance: Importance
+    /// The field whose change leads this update, when there is one.
+    public var field: String?
 
-    public init(id: UUID = UUID(), at: Date, title: String, detail: String = "", importance: Importance = .normal) {
+    public init(id: UUID = UUID(), at: Date, title: String, detail: String = "",
+                importance: Importance = .normal, field: String? = nil) {
         self.id = id
         self.at = at
         self.title = title
         self.detail = detail
         self.importance = importance
+        self.field = field
     }
 }
 
