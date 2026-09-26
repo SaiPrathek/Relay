@@ -3,12 +3,12 @@ import RelayCore
 
 /// Sends one screenshot to the chosen model and returns what it saw.
 enum ScreenReader {
-    static func observe(jpeg: Data, windowTitle: String, focus: String, previous: Snapshot?,
+    static func observe(jpeg: Data, windowTitle: String, focus: String, previous: Snapshot?, recent: [String] = [],
                         backend: ReadingBackend, model: String, apiKey: String?) async throws -> ScreenObservation {
         let title = focus.isEmpty ? windowTitle : "\(windowTitle)\nThe person cares most about: \(focus)"
         switch backend {
         case .local:
-            let body = try LocalReading.requestBody(jpeg: jpeg, windowTitle: title, previous: previous, model: model)
+            let body = try LocalReading.requestBody(jpeg: jpeg, windowTitle: title, previous: previous, recent: recent, model: model)
             let data: Data, response: URLResponse
             do {
                 (data, response) = try await URLSession.shared.data(for: LocalReading.request(body: body))
@@ -17,7 +17,7 @@ enum ScreenReader {
             }
             return try LocalReading.parse(status: (response as? HTTPURLResponse)?.statusCode ?? 0, data: data, model: model)
         case .claude:
-            let body = try ScreenReading.requestBody(jpeg: jpeg, windowTitle: title, previous: previous, model: model)
+            let body = try ScreenReading.requestBody(jpeg: jpeg, windowTitle: title, previous: previous, recent: recent, model: model)
             let (data, response) = try await URLSession.shared.data(for: ScreenReading.request(body: body, apiKey: apiKey ?? ""))
             return try ScreenReading.parse(status: (response as? HTTPURLResponse)?.statusCode ?? 0, data: data)
         }

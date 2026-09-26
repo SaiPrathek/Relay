@@ -17,6 +17,8 @@ public enum LocalReading {
     e.g. "RA 218 · Gate B18 · Boarding" or "Northside 1 — 0 Riverside · Half time".
     fields: 3 or 4 short label/value pairs for that item. Always include its status or score \
     and any alert. Reuse the labels from the previous observation.
+    When lines that appeared since the previous observation are listed, and one of them is a \
+    failure, warning or result that is no longer shown, put it in the alert field.
     """
 
     static let schema: [String: Any] = [
@@ -36,7 +38,8 @@ public enum LocalReading {
         "required": ["headline", "fields"],
     ]
 
-    public static func requestBody(jpeg: Data, windowTitle: String, previous: Snapshot?, model: String) throws -> Data {
+    public static func requestBody(jpeg: Data, windowTitle: String, previous: Snapshot?, recent: [String] = [],
+                                   model: String) throws -> Data {
         let body: [String: Any] = [
             "model": model,
             "stream": false,
@@ -49,7 +52,7 @@ public enum LocalReading {
                 ["role": "system", "content": system],
                 [
                     "role": "user",
-                    "content": ScreenReading.userText(windowTitle: windowTitle, previous: previous),
+                    "content": ScreenReading.userText(windowTitle: windowTitle, previous: previous, recent: recent),
                     "images": [jpeg.base64EncodedString()],
                 ],
             ],

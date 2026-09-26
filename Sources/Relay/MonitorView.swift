@@ -36,42 +36,21 @@ struct MonitorView: View {
             ?? model.timeline.trackingStartedAt ?? now
     }
 
+    /// Top: the main change and the key facts. Below: every change this session,
+    /// newest first, as a quiet stack of cards.
     private func content(now: Date) -> some View {
         let start = windowStart(now)
-        let recent = Array(DeltaEngine.updates(model.timeline.updates, since: start, minimum: settings.minImportance).prefix(6))
+        let sessionStart = model.timeline.trackingStartedAt ?? .distantPast
+        let all = DeltaEngine.updates(model.timeline.updates, since: sessionStart, minimum: settings.minImportance)
+        let main = mainChange(since: start)
         let deltas = Dictionary(DeltaEngine.fieldDeltas(since: start, in: model.store).map { (ChangeDetector.key($0.label), $0) },
                                 uniquingKeysWith: { a, _ in a })
         return GeometryReader { geo in
-            let big = min(max(geo.size.width / 14, 34), 88)
-            VStack(alignment: .leading, spacing: big * 0.35) {
-                Text("RELAY  ·  \(model.target?.appName.uppercased() ?? "")")
-                    .font(.system(size: 13, weight: .bold)).tracking(2).foregroundStyle(Palette.muted)
-                Text(model.timeline.snapshot?.headline ?? "Waiting for the first reading…")
-                    .font(.system(size: big, weight: .semibold))
-                    .foregroundStyle(Palette.ink)
-                    .lineLimit(3).minimumScaleFactor(0.5)
-                if let fields = model.timeline.snapshot?.fields, !fields.isEmpty {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), alignment: .leading)],
-                              alignment: .leading, spacing: 18) {
-                        ForEach(fields, id: \.self) { field in
-                            fieldView(field, delta: deltas[ChangeDetector.key(field.label)], big: big)
-                        }
-                    }
-                }
-                Rectangle().fill(Palette.muted.opacity(0.25)).frame(height: 1)
-                Text(windowTitle.uppercased()).font(.system(size: 11, weight: .semibold)).tracking(1)
-                    .foregroundStyle(Palette.muted)
-                if recent.isEmpty {
-                    Text("Nothing changed in this window of time.")
-                        .font(.system(size: 18)).foregroundStyle(Palette.muted)
-                } else {
-                    VStack(alignment: .leading, spacing: 14) {
-                        ForEach(recent) { row($0, big: big) }
-                    }
-                }
-                Spacer(minLength: 0)
+            let big = min(max(geo.size.width / 16, 30), 72)
+            VStack(alignment: .leading, spacing: 22) {
                 HStack {
-                    Text(footer(now)).font(.system(size: 13)).foregroundStyle(Palette.muted)
+                    Text("RELAY  ·  \(model.target?.appName.uppercased() ?? "")")
+                        .font(.system(size: 13, weight: .bold)).tracking(2).foregroundStyle(Palette.muted)
                     Spacer()
                     Button(action: onReturn) {
                         Text("I'm back  ⌥⇧R").font(.system(size: 14, weight: .semibold))
@@ -80,47 +59,123 @@ struct MonitorView: View {
                     }
                     .buttonStyle(.plain)
                 }
+                hero(main, now: now, big: big)
+                if let fields = model.timeline.snapshot?.fields, !fields.isEmpty {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 12, alignment: .leading)],
+                              alignment: .leading, spacing: 12) {
+                        ForEach(fields, id: \.self) { field in
+                            fieldView(field, delta: deltas[ChangeDetector.key(field.label)], big: big)
+                        }
+                    }
+                }
+                HStack(alignment: .firstTextBaseline) {
+                    Text("LATEST CHANGES").font(.system(size: 11, weight: .semibold)).tracking(1)
+                    Text("\(all.count)").font(.system(size: 11, weight: .semibold))
+                    Spacer()
+                    Text(footer(now)).font(.system(size: 12)).lineLimit(1)
+                }
+                .foregroundStyle(Palette.muted)
+                if all.isEmpty {
+                    Text("No changes yet. Everything that changes on screen will stack up here.")
+                        .font(.system(size: 16)).foregroundStyle(Palette.muted)
+                    Spacer(minLength: 0)
+                } else {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 8) {
+                            ForEach(all) { card($0, isMain: $0.id == main?.id) }
+                        }
+                        .padding(.bottom, 12)
+                    }
+                    .scrollIndicators(.never)
+                }
             }
-            .padding(.horizontal, max(geo.size.width * 0.07, 28))
-            .padding(.vertical, max(geo.size.height * 0.07, 28))
+            .padding(.horizontal, max(geo.size.width * 0.06, 24))
+            .padding(.vertical, max(geo.size.height * 0.05, 24))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
 
-    private var windowTitle: String {
-        settings.lookback.isSinceAway ? "Changed since you stepped away" : "Changed in the \(settings.lookback.label.lowercased())"
+    /// The change to lead with: the most important one in the lookback, the newest
+    /// among equals; otherwise the newest change of the session.
+    private func mainChange(since start: Date) -> RelayUpdate? {
+        let updates = model.timeline.updates.filter { $0.at >= (model.timeline.trackingStartedAt ?? .distantPast) }
+        let recent = updates.filter { $0.at >= start }
+        return recent.max { $0.importance.rank != $1.importance.rank ? $0.importance.rank < $1.importance.rank : $0.at < $1.at }
+            ?? updates.last
+    }
+
+    private func hero(_ main: RelayUpdate?, now: Date, big: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let main {
+                HStack(spacing: 8) {
+                    Text(label(main.importance)).font(.system(size: 12, weight: .bold)).tracking(1)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(Capsule().fill(Palette.color(main.importance).opacity(0.35)))
+                    Text(ago(main.at, now: now)).font(.system(size: 13))
+                }
+                .foregroundStyle(Palette.ink)
+                Text(main.title).font(.system(size: big, weight: .semibold)).foregroundStyle(Palette.ink)
+                    .lineLimit(3).minimumScaleFactor(0.5)
+            }
+            Text(model.timeline.snapshot.map { main == nil ? $0.headline : "Now: \($0.headline)" }
+                 ?? "Waiting for the first reading…")
+                .font(.system(size: main == nil ? big : max(big * 0.36, 17), weight: main == nil ? .semibold : .regular))
+                .foregroundStyle(main == nil ? Palette.ink : Palette.muted)
+                .lineLimit(2)
+        }
+    }
+
+    private func label(_ importance: Importance) -> String {
+        switch importance {
+        case .action: "NEEDS ACTION"
+        case .important: "IMPORTANT"
+        case .normal: "LATEST"
+        }
+    }
+
+    private func ago(_ date: Date, now: Date) -> String {
+        let s = max(0, Int(now.timeIntervalSince(date)))
+        return s < 5 ? "just now" : s < 120 ? "\(s) s ago" : "\(s / 60) min ago"
     }
 
     private func fieldView(_ field: StatusField, delta: DeltaEngine.FieldDelta?, big: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(field.label.uppercased()).font(.system(size: 11, weight: .semibold))
                 .tracking(1).foregroundStyle(Palette.muted)
-            Text(field.value).font(.system(size: big * 0.4, weight: .medium))
+            Text(field.value).font(.system(size: max(big * 0.36, 17), weight: .medium))
                 .foregroundStyle(Palette.ink).lineLimit(2)
             if let delta {
                 Text(delta.before.map { "was \($0)" } ?? "new")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 12, weight: .semibold)).lineLimit(1)
                     .padding(.horizontal, 7).padding(.vertical, 2)
                     .background(Capsule().fill(Palette.color(delta.importance).opacity(0.3)))
                     .foregroundStyle(Palette.ink)
             }
         }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10).fill(.white.opacity(0.55)))
     }
 
-    private func row(_ update: RelayUpdate, big: CGFloat) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Circle().fill(Palette.color(update.importance)).frame(width: 10, height: 10)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(update.title).font(.system(size: max(big * 0.34, 20), weight: .semibold))
-                    .foregroundStyle(Palette.ink)
+    /// One change in the stack. Changes from before the user left are dimmed.
+    private func card(_ update: RelayUpdate, isMain: Bool) -> some View {
+        let before = model.attention.awayAt.map { update.at < $0 } ?? false
+        return HStack(alignment: .center, spacing: 12) {
+            RoundedRectangle(cornerRadius: 2).fill(Palette.color(update.importance)).frame(width: 4)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(update.title).font(.system(size: 16, weight: update.importance == .normal ? .regular : .semibold))
+                    .foregroundStyle(Palette.ink).lineLimit(2)
                 if !update.detail.isEmpty {
-                    Text(update.detail).font(.system(size: 16)).foregroundStyle(Palette.muted)
+                    Text(update.detail).font(.system(size: 13)).foregroundStyle(Palette.muted).lineLimit(1)
                 }
             }
-            Spacer()
-            Text(timeLabel(update)).font(.system(size: 13)).foregroundStyle(Palette.muted)
-            BookmarkButton(on: sessions.isBookmarked(update.id), size: 16) { model.toggleBookmark(update) }
+            Spacer(minLength: 8)
+            Text(timeLabel(update)).font(.system(size: 12)).foregroundStyle(Palette.muted)
+            BookmarkButton(on: sessions.isBookmarked(update.id), size: 14) { model.toggleBookmark(update) }
         }
+        .padding(.vertical, 10).padding(.horizontal, 12)
+        .background(RoundedRectangle(cornerRadius: 10).fill(.white.opacity(isMain ? 0.85 : 0.5)))
+        .opacity(before ? 0.55 : 1)
     }
 
     private func timeLabel(_ update: RelayUpdate) -> String {

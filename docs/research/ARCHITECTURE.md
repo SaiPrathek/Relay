@@ -19,6 +19,9 @@ FrameTrigger ─ waits for the page to settle (0.4 s; at most 3 s)
                                         + text recognition of the same frame
                                         → Layout.learn (where each value is on screen)
   ▼
+ScreenTextLog ─ every changed frame → OCR (serial queue, ~0.2 s) → lines added/removed → screen-text.jsonl
+  │             urgent new lines → updates at once; all unread lines → next model prompt
+  ▼
 SnapshotStore ─ model readings commit at once
   │             text reads commit after K agreeing reads (default 2)
   │             a newer text value is never undone by an older model reading
