@@ -92,6 +92,22 @@ struct SettingsView: View {
             }
 
             Section {
+                Picker("You usually watch from", selection: $settings.viewingDistance) {
+                    ForEach(GlanceSizing.Distance.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                LabeledContent("Text size") {
+                    Stepper(value: $settings.textScale, in: 0.8...1.6, step: 0.1) {
+                        Text(String(format: "%.0f%%", settings.textScale * 100))
+                    }
+                }
+            } header: {
+                Text("Display")
+            } footer: {
+                Text("The large view sizes its text so it can be read at a glance from this distance (capital letters about 20 minutes of arc tall; the main change twice that). Text size scales every Relay screen.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
+            Section {
                 Picker("Show changes from", selection: $settings.lookback) {
                     ForEach(Lookback.presets, id: \.self) { Text($0.label).tag($0) }
                 }

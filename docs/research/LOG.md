@@ -479,3 +479,50 @@ The user also wanted changes to be saved and exported.
 **For the paper.**
 - Human performance modeling: KLM, Hick–Hyman and Fitts computed from the real layout rather than asserted.
 - Text entry: prediction from context the system already has (the screen), measured with the standard metrics.
+
+## I-24 · Evaluation tooling in the study console (2026-09-26)
+
+**Problem.** The study console recorded marks, but the evaluation needed more:
+- counterbalancing across conditions;
+- standard questionnaires;
+- a text-entry task;
+- dependent measures computed consistently rather than by hand from timestamps.
+
+**Changes** (pure code in `RelayCore/Study`, all unit-tested).
+- **`LatinSquare`.**
+  - The condition order comes from a balanced Latin square (Williams design; mirrored for 3 conditions, giving 6 orders). Every condition takes every position, and every ordered pair of neighbouring conditions occurs equally often.
+  - Dashboard scenarios A/B/C come from an independent cyclic square with a different step.
+  - *Caught by testing:* with the same step for both, "manual" would always have been paired with scenario B. With a step of 2, each condition–scenario pair occurs 6 times across 18 participants.
+- **`Questionnaires`.**
+  - SUS: odd items −1, even items 5 − x, sum × 2.5.
+  - NASA-TLX: raw, and weighted over the 15 pairwise comparisons.
+  - Four Relay trust and control items.
+  - Five task phrases in the dashboards' vocabulary.
+- **`StudyMeasures`**, per participant × condition, from study.jsonl:
+  - time to notice: researcher mark − the last important update;
+  - resumption lag: returned → resumed;
+  - switch latency: left → the view opened;
+  - false-switch rate;
+  - how long the recap stayed open.
+
+  Exported as CSV for the analysis script.
+- **Study console redesign** (a `RelayUI` screen, rendered): Session, Text entry, SUS and NASA-TLX sections.
+  - The participant's condition and scenario order is shown with the current step highlighted.
+  - Marks have ⌘1–⌘7 shortcuts, because timestamp accuracy depends on how fast the researcher can mark.
+  - The text-entry task logs WPM, KSPC and MSD error rate per trial.
+- **Session summary** (rendered): stat tiles that separate needs-action from important, and the shared change rows.
+- **Settings** gains a Display section: viewing distance, text size.
+- **History** shows importance symbols instead of colour-only dots.
+
+**Evidence.** 74 unit tests pass:
+- Latin-square position and carry-over balance for n = 3 and 4;
+- condition × scenario balance;
+- SUS: 50 for all neutral answers, 100 for the best, 75 for one pattern;
+- raw TLX = 40 and the weighted TLX;
+- every measure on a synthetic log (time to notice 4 s, resumption 6 s, switch 2.5 s, false-switch rate 0.5).
+
+30 renders were checked by eye, including all four study sections.
+
+**Not done:** Settings and History were updated in place rather than moved to RelayUI, so they are not in the renders.
+
+**For the paper.** Method section: counterbalancing, instruments and measures, all implemented in code that is tested and shared between data collection and analysis.

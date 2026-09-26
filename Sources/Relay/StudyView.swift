@@ -1,101 +1,96 @@
 import AppKit
+import RelayCore
+import RelayUI
 import SwiftUI
 
-/// Researcher controls. Marks made here are the ground truth that Relay's own
-/// automatic log is compared against.
-final class AnswerForm: ObservableObject {
-    @Published var text = ""
+/// Console state kept in an object: the Command Line Tools lack SwiftUI's @State macro plugin.
+@MainActor
+final class StudyForm: ObservableObject {
+    @Published var section = 0
+    @Published var answer = ""
+    @Published var sus = Array(repeating: 3, count: 10)
+    @Published var tlx = Array(repeating: 50, count: 6)
+    @Published var phraseIndex = 0
+    @Published private(set) var typed = ""
+    @Published var lastTrial: TextEntryTrial?
+    private(set) var tracker = KeystrokeTracker()
+
+    func type(_ new: String) {
+        tracker.edit(from: typed, to: new, at: Date())
+        typed = new
+    }
+
+    func resetTrial() {
+        typed = ""
+        tracker = KeystrokeTracker()
+    }
 }
 
-struct StudyView: View {
+/// Connects the study console to the study log.
+struct StudyHost: View {
     @ObservedObject var study: StudyLog
-    @StateObject private var answer = AnswerForm()
-
-    private let marks: [(String, String)] = [
-        ("session-start", "Session start"),
-        ("participant-away", "Participant left"),
-        ("participant-returned", "Participant returned"),
-        ("noticed-update", "Noticed update"),
-        ("resumed-task", "Resumed monitoring"),
-        ("false-switch", "False switch"),
-        ("session-end", "Session end"),
-    ]
+    @StateObject private var form = StudyForm()
+    static let variants = ["A", "B", "C"]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Use participant codes, not names. Press “Participant left” and “Participant returned” when they physically move, before Relay reacts.")
-                .font(.callout).foregroundStyle(.secondary)
-            HStack(spacing: 14) {
-                TextField("Participant code", text: $study.participant).frame(width: 160)
-                Picker("Condition", selection: $study.condition) {
-                    ForEach(StudyLog.conditions, id: \.self) { Text($0) }
-                }
-                .frame(width: 220)
-            }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150))], spacing: 8) {
-                ForEach(marks, id: \.0) { kind, label in
-                    Button(label) { study.log(kind, source: "researcher") }
-                        .frame(maxWidth: .infinity)
-                }
-            }
-            HStack {
-                TextField("Participant answer or observation", text: $answer.text)
-                    .onSubmit(recordAnswer)
-                Button("Record Answer", action: recordAnswer)
-                    .disabled(answer.text.trimmingCharacters(in: .whitespaces).isEmpty)
-            }
-            GroupBox("Recent entries") {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(study.recent) { entry in
-                            HStack(alignment: .firstTextBaseline) {
-                                Text(entry.at.formatted(date: .omitted, time: .standard)).monospacedDigit()
-                                    .foregroundStyle(.secondary)
-                                Text(entry.source == "researcher" ? "●" : "○")
-                                    .foregroundStyle(entry.source == "researcher" ? .blue : .secondary)
-                                Text(entry.kind).fontWeight(.medium)
-                                Text(entry.detail).foregroundStyle(.secondary).lineLimit(1)
-                            }
-                            .font(.system(size: 11))
-                        }
-                        if study.recent.isEmpty {
-                            Text("Nothing recorded yet.").font(.callout).foregroundStyle(.secondary)
-                        }
+        StudyScreen(
+            state: StudyState.build(participant: study.participant, condition: study.condition, conditions: StudyLog.conditions,
+                                    variants: Self.variants, entries: study.recent, susAnswers: form.sus, tlxRatings: form.tlx,
+                                    phraseIndex: form.phraseIndex, lastTrial: form.lastTrial, error: study.lastError),
+            conditions: StudyLog.conditions,
+            bindings: StudyBindings(participant: $study.participant, condition: $study.condition, section: $form.section,
+                                    answer: $form.answer, sus: $form.sus, tlx: $form.tlx,
+                                    typed: Binding(get: { form.typed }, set: { form.type($0) })),
+            actions: StudyActions(
+                mark: { study.log($0, source: "researcher") },
+                recordAnswer: recordAnswer,
+                submitSUS: {
+                    if let score = Questionnaires.sus(form.sus) {
+                        study.log("sus", "score=\(score) answers=\(form.sus.map(String.init).joined(separator: ","))", source: "researcher")
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(height: 170)
-            }
-            if let error = study.lastError {
-                Text(error).foregroundStyle(.red).font(.callout)
-            }
-            HStack {
-                Text("● researcher  ○ Relay (automatic)").font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                Button("Show Log File") { NSWorkspace.shared.activateFileViewerSelecting([study.fileURL]) }
-                Button("Export JSON…", action: export)
-            }
-        }
-        .padding(20)
-        .frame(width: 640)
+                },
+                submitTLX: {
+                    if let score = Questionnaires.rawTLX(form.tlx) {
+                        study.log("tlx", "raw=\(score) ratings=\(form.tlx.map(String.init).joined(separator: ","))", source: "researcher")
+                    }
+                },
+                submitPhrase: submitPhrase,
+                nextPhrase: {
+                    form.phraseIndex += 1
+                    form.resetTrial()
+                },
+                showLog: { NSWorkspace.shared.activateFileViewerSelecting([study.fileURL]) },
+                export: { save("relay-study.json") { try study.export(to: $0) } },
+                exportMeasures: {
+                    save("relay-measures.csv") { url in
+                        let entries = StudyEntry.read((try? Data(contentsOf: study.fileURL)) ?? Data())
+                        try StudyMeasures.csv(StudyMeasures.rows(entries)).write(to: url, atomically: true, encoding: .utf8)
+                    }
+                }))
     }
 
     private func recordAnswer() {
-        let text = answer.text.trimmingCharacters(in: .whitespaces)
+        let text = form.answer.trimmingCharacters(in: .whitespaces)
         guard !text.isEmpty else { return }
         study.log("answer", text, source: "researcher")
-        answer.text = ""
+        form.answer = ""
     }
 
-    private func export() {
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = "relay-study.json"
-        panel.allowedContentTypes = [.json]
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            try study.export(to: url)
-        } catch {
-            NSAlert(error: error).runModal()
+    private func submitPhrase() {
+        let presented = Questionnaires.phrases[form.phraseIndex % Questionnaires.phrases.count]
+        let summary = form.tracker.summary(final: form.typed, presented: presented)
+        form.lastTrial = summary
+        if let json = try? JSONEncoder().encode(summary), let detail = String(data: json, encoding: .utf8) {
+            study.log("text-entry-trial", detail, source: "researcher")
         }
+        form.phraseIndex += 1
+        form.resetTrial()
+    }
+
+    private func save(_ name: String, _ write: (URL) throws -> Void) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = name
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { try write(url) } catch { NSAlert(error: error).runModal() }
     }
 }

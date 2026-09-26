@@ -4,7 +4,7 @@ import RelayUI
 import SwiftUI
 
 /// Shown when recording stops, so Stop has a visible result.
-struct SessionSummaryView: View {
+struct SummaryHost: View {
     let summary: SessionSummary
     @ObservedObject var sessions: SessionStore
     let export: (SessionInfo, ExportFormat) -> Void
@@ -12,68 +12,17 @@ struct SessionSummaryView: View {
     let done: () -> Void
 
     private var info: SessionInfo { sessions.sessions.first { $0.id == summary.id } ?? summary.info }
-    private var highlights: [RelayUpdate] {
-        summary.updates.filter { $0.importance != .normal || info.bookmarks.contains($0.id) }.suffix(8).reversed()
-    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
-                Image(systemName: "checkmark.circle.fill").font(.system(size: 26)).foregroundStyle(.green)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Session saved").font(.title2.weight(.semibold))
-                    Text("\(info.window) · \(info.app)").foregroundStyle(.secondary).lineLimit(1)
+        SummaryScreen(state: SummaryState.build(window: info.window, app: info.app, duration: info.duration,
+                                                updates: summary.updates, bookmarks: Set(info.bookmarks)),
+                      onBookmark: { sessions.toggleBookmark($0, in: info.id) }, openHistory: openHistory, done: done) {
+            Menu("Export…") {
+                ForEach(ExportFormat.allCases, id: \.self) { format in
+                    Button(format.label) { export(info, format) }
                 }
             }
-            HStack(spacing: 24) {
-                stat(SessionStore.duration(info.duration), "recorded")
-                stat("\(summary.updates.count)", summary.updates.count == 1 ? "change" : "changes")
-                stat("\(summary.updates.filter { $0.importance != .normal }.count)", "important")
-                stat("\(info.bookmarks.count)", "saved")
-            }
-            if highlights.isEmpty {
-                Text("No important changes were detected.").foregroundStyle(.secondary)
-            } else {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(highlights) { update in
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Circle().fill(ImportanceStyle(update.importance).color).frame(width: 8, height: 8)
-                            Text(update.at.formatted(date: .omitted, time: .standard)).monospacedDigit()
-                                .foregroundStyle(.secondary)
-                            Text(update.title).lineLimit(1)
-                            Spacer()
-                            BookmarkButton(on: info.bookmarks.contains(update.id)) {
-                                sessions.toggleBookmark(update.id, in: info.id)
-                            }
-                        }
-                        .font(.callout)
-                    }
-                }
-                .padding(12)
-                .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.05)))
-            }
-            Text("Saved in Relay's History with every snapshot it read, so you can look back or export it later.")
-                .font(.caption).foregroundStyle(.secondary)
-            HStack {
-                Menu("Export…") {
-                    ForEach(ExportFormat.allCases, id: \.self) { format in
-                        Button(format.label) { export(info, format) }
-                    }
-                }
-                .fixedSize()
-                Button("Open in History", action: openHistory)
-                Spacer()
-                Button("Done", action: done).keyboardShortcut(.defaultAction)
-            }
-        }
-        .padding(22)
-        .frame(width: 460)
-    }
-
-    private func stat(_ value: String, _ label: String) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(value).font(.title3.weight(.semibold)).monospacedDigit()
-            Text(label).font(.caption).foregroundStyle(.secondary)
+            .fixedSize()
         }
     }
 }
@@ -209,7 +158,8 @@ struct HistoryView: View {
 
     private func changeRow(_ update: RelayUpdate, bookmarked: Bool, session: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Circle().fill(ImportanceStyle(update.importance).color).frame(width: 8, height: 8)
+            Image(systemName: ImportanceStyle(update.importance).symbol).foregroundStyle(ImportanceStyle(update.importance).color)
+                .font(.system(size: update.importance == .normal ? 6 : 11)).frame(width: 14).accessibilityLabel(update.importance.label)
             Text(update.at.formatted(.dateTime.hour().minute().second())).monospacedDigit().foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 2) {
                 Text(update.title)
@@ -263,7 +213,8 @@ struct HistoryView: View {
                         } else {
                             ForEach(deltas, id: \.label) { d in
                                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                    Circle().fill(ImportanceStyle(d.importance).color).frame(width: 7, height: 7)
+                                    Image(systemName: ImportanceStyle(d.importance).symbol).foregroundStyle(ImportanceStyle(d.importance).color)
+                                        .font(.system(size: d.importance == .normal ? 6 : 10)).frame(width: 12)
                                     Text("\(d.label): \(d.before ?? "—") → \(d.after)")
                                 }
                             }
