@@ -61,7 +61,7 @@ To check the pipeline against saved screenshots, run `swift run relay-read --ocr
 
 ## Development
 
-`make test` runs the unit tests, and `make deploy` tests, installs to /Applications and relaunches. `make` lists the other commands. Every push to GitHub is built and tested by the CI workflow in `.github/workflows/ci.yml`. For live checks, `open -a Relay --args --watch "SkyPort"` starts recording the first window whose title contains the text.
+`make test` runs the unit tests, and `make deploy` tests, installs to /Applications and relaunches. `make` lists the other commands. For live checks, `open -a Relay --args --watch "SkyPort"` starts recording the first window whose title contains the text.
 
 The design history, measurements and ideas for the report are in [docs/research](docs/research/README.md).
 
