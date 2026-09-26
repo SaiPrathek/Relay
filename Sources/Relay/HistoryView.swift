@@ -1,5 +1,6 @@
 import AppKit
 import RelayCore
+import RelayUI
 import SwiftUI
 
 /// Shown when recording stops, so Stop has a visible result.
@@ -36,7 +37,7 @@ struct SessionSummaryView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(highlights) { update in
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Circle().fill(Palette.color(update.importance)).frame(width: 8, height: 8)
+                            Circle().fill(ImportanceStyle(update.importance).color).frame(width: 8, height: 8)
                             Text(update.at.formatted(date: .omitted, time: .standard)).monospacedDigit()
                                 .foregroundStyle(.secondary)
                             Text(update.title).lineLimit(1)
@@ -208,7 +209,7 @@ struct HistoryView: View {
 
     private func changeRow(_ update: RelayUpdate, bookmarked: Bool, session: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Circle().fill(Palette.color(update.importance)).frame(width: 8, height: 8)
+            Circle().fill(ImportanceStyle(update.importance).color).frame(width: 8, height: 8)
             Text(update.at.formatted(.dateTime.hour().minute().second())).monospacedDigit().foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 2) {
                 Text(update.title)
@@ -262,7 +263,7 @@ struct HistoryView: View {
                         } else {
                             ForEach(deltas, id: \.label) { d in
                                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                    Circle().fill(Palette.color(d.importance)).frame(width: 7, height: 7)
+                                    Circle().fill(ImportanceStyle(d.importance).color).frame(width: 7, height: 7)
                                     Text("\(d.label): \(d.before ?? "—") → \(d.after)")
                                 }
                             }

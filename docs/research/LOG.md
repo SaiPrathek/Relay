@@ -389,3 +389,49 @@ The user also wanted changes to be saved and exported.
   - the away view has not been checked visually.
 
 **For the paper.** A design principle for monitoring tools: *separate capture from interpretation*. Capture must be lossless and cheap (OCR of every frame, at about 0.2 s), and interpretation can lag (the model at 12–20 s) as long as it receives the full backlog. This turned "missed" into "0–18 s late".
+
+## I-21 · Rendering screens without running the app (2026-09-26)
+
+**Problem.** The UI is about to be overhauled, but the user works on the same Mac and does not want Relay taking over the monitor while it is tested. The screens had to be checked without launching the app, without windows and without Screen Recording permission.
+
+**Tried.**
+- **`ImageRenderer`.** Rejected before building it: on macOS it cannot draw controls backed by AppKit (Menu, Picker, TextField, Toggle, Form).
+- **Kept: a hidden window.** A new `relay-render` tool hosts each screen in an `NSHostingView` inside a borderless window that is never shown, and draws it with `cacheDisplay` at 2x. Light and dark are forced through `NSAppearance`, and the tool runs with `.prohibited` activation, so there is no Dock icon and focus is never taken.
+- **Required: views that don't depend on the app.** Screens moved to a new `RelayUI` library as pure views over value states (`MonitorState`, `RecapState` in `RelayCore/ViewState`). The app wraps them in thin hosts that add live refresh and materials.
+
+**Evidence.** A probe screen with a Form, TextField, Picker, Toggle, Menu, a prominent button, a material and SF Symbols rendered correctly in light and dark; the tool reported "visible windows: 0".
+- **Limitation:** AppKit controls draw in their *inactive* style (grey toggle and default button), because the rendering process is never the active app. Overriding `isKeyWindow` and setting `controlActiveState` did not help. Primary buttons therefore use a SwiftUI `PrimaryButtonStyle`, which draws the same everywhere. Toggles and pickers look inactive in renders only.
+- **Limitation:** behind-window materials have nothing behind them offscreen, so they stay in the app layer (`VisualEffectBackground`).
+
+**For the paper.** Method: automated, reproducible screen renders from fixed scenarios. This makes before/after figures and design checks (Fitts' law, colour-blindness) possible without a person at the machine.
+
+## I-22 · A native design system and redundant importance coding (2026-09-26)
+
+**Problem.** The away view used a custom green palette and fixed font sizes, and showed importance by colour alone (a dot). It was also sized as `width / 16`, with no basis in how far away the user is.
+
+**Changes.**
+- **System colours and light/dark.** System semantic colours in light and dark, chosen by the user (option "neutral macOS native").
+- **Importance shown three ways.** Every change uses colour, symbol shape and a word:
+
+| Level | Symbol | Colour |
+|---|---|---|
+| Update | ● | grey |
+| Important | ▲ | orange |
+| Needs action | ⯃ (octagon) | red |
+
+- **Text sized from visual angle** (`GlanceSizing`): cap height h = 2d·tan(θ/2).
+  - Body uses θ = 20′, the main change 40′, captions 16′.
+  - The viewing distance is a setting: 60 cm at a desk, or 2 m across the room.
+  - The size of a point in millimetres comes from the display's physical size. At a desk the body is about 25 pt; across the room, about 83 pt.
+- **Away view layout by Gestalt principles.**
+  - Figure-ground: the main change stands alone at the top.
+  - Common region: the key facts sit on one shared background, shown as "old → new".
+  - Continuity: the list has a timeline rail.
+  - Proximity: the list is split into "While you were away" and "Before you left", instead of dimming older rows.
+- **Triage order.** The recap lists changes by urgency, then time, with a summary such as "Away 5 min 25 s · 8 changes, 3 need action".
+- **Accessibility.** Rows are read by VoiceOver as one element ("Needs action, ERROR: TEST FAILED…, 14:17:19"). Icon-only buttons have labels, and a text-scale setting applies to all Relay text.
+- **MHP.** Model Human Processor constants are now in code: the glance-reading time and fusing changes that arrive less than 100 ms apart.
+
+**Evidence.** 64 unit tests pass, including the visual-angle arithmetic, the MHP predictions, choosing the main change, the away/before split and triage order. 14 renders were checked by eye: 3 scenarios × light/dark for the away view and the recap, plus the room-distance and large-text variants.
+
+**For the paper.** Design section: how each layout choice maps to a Gestalt law, glance sizing from visual angle instead of guessed font sizes, and redundant coding for accessibility.

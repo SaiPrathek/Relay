@@ -687,3 +687,70 @@ private func box(_ text: String, _ x: Double, _ y: Double, _ w: Double = 0.05, _
         #expect(!ScreenReading.userText(windowTitle: "Claude", previous: nil).contains("appeared"))
     }
 }
+
+// MARK: - HCI models and view states (UI overhaul, P1)
+
+@Suite struct GlanceAndMHPTests {
+    @Test func glanceSizesFollowVisualAngle() {
+        let desk = GlanceSizing(distance: 0.6, millimetresPerPoint: 0.2)
+        // h = 2·600·tan(10′) ≈ 3.49 mm cap height → 3.49 / 0.7 / 0.2 ≈ 24.9 pt.
+        #expect(abs(desk.capHeight(arcmin: 20) - 3.49) < 0.01)
+        #expect(abs(desk.pointSize(arcmin: 20) - 24.9) < 0.1)
+        let room = GlanceSizing(distance: 2, millimetresPerPoint: 0.2)
+        #expect(abs(room.body / desk.body - 2 / 0.6) < 0.01)
+        #expect(desk.hero > desk.body && desk.body > desk.caption)
+    }
+
+    @Test func mhpPredictions() {
+        #expect(MHP.simpleReaction.typical == 240)
+        // Find the hero (1 fixation) and read 4 words, then perceive and decide.
+        #expect(MHP.glanceRead(words: 4) == 5 * 230 + 100 + 70)
+        let t = Date(timeIntervalSince1970: 0)
+        let groups = MHP.fuse([t, t.addingTimeInterval(0.05), t.addingTimeInterval(1)])
+        #expect(groups.map(\.count) == [2, 1])
+    }
+}
+
+@Suite struct ViewStateTests {
+    let t0 = Date(timeIntervalSince1970: 1_000_000)
+    let utc = TimeFormatting(timeZone: TimeZone(identifier: "UTC")!, locale: Locale(identifier: "en_US"))
+
+    func timeline(_ updates: [RelayUpdate]) -> Timeline {
+        var t = Timeline()
+        t.startTracking(at: t0)
+        for u in updates { t.record(u, now: u.at) }
+        return t
+    }
+
+    @Test func monitorLeadsWithTheMostUrgentAndSplitsByAway() {
+        let updates = [
+            RelayUpdate(at: t0.addingTimeInterval(10), title: "before", importance: .important),
+            RelayUpdate(at: t0.addingTimeInterval(30), title: "failed", importance: .action),
+            RelayUpdate(at: t0.addingTimeInterval(50), title: "tick"),
+        ]
+        let s = MonitorState.build(appName: "Claude", timeline: timeline(updates), store: SnapshotStore(),
+                                   awayAt: t0.addingTimeInterval(20), lookback: .sinceAway, minImportance: .normal,
+                                   bookmarked: [], live: .init(), glance: GlanceSizing(distance: 0.6),
+                                   now: t0.addingTimeInterval(55), format: utc)
+        #expect(s.hero?.title == "failed")
+        #expect(s.hero?.age == "25 s ago")
+        #expect(s.whileAway.map(\.title) == ["tick", "failed"])
+        #expect(s.beforeLeaving.map(\.title) == ["before"])
+        #expect(s.whileAway[0].isNew && !s.whileAway[1].isNew)
+        #expect(s.headline == "Waiting for the first reading…")
+        #expect(s.whileAway[1].spoken == "Needs action, failed, 13:47:10")
+    }
+
+    @Test func recapIsInTriageOrder() {
+        let updates = [
+            RelayUpdate(at: t0.addingTimeInterval(30), title: "gate", importance: .important),
+            RelayUpdate(at: t0.addingTimeInterval(40), title: "boarding", importance: .action),
+            RelayUpdate(at: t0.addingTimeInterval(50), title: "tick 1"),
+            RelayUpdate(at: t0.addingTimeInterval(60), title: "tick 2"),
+        ]
+        let recap = Recap(updates: updates, awayAt: t0.addingTimeInterval(20), returnedAt: t0.addingTimeInterval(272))
+        let s = RecapState.build(recap, bookmarked: [], format: utc)
+        #expect(s.during.map(\.title) == ["boarding", "gate", "tick 2"])
+        #expect(s.summary == "Away 4 min 12 s · 4 changes, 1 needs action · 1 routine condensed")
+    }
+}

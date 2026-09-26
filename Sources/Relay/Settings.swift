@@ -86,6 +86,13 @@ final class Settings: ObservableObject {
     /// keep drawing it (see docs/research/LOG.md I-18).
     @Published var keepWindowLive: Bool { didSet { defaults.set(keepWindowLive, forKey: "keepWindowLive") } }
 
+    /// How far the user usually is from the screen when away; sizes the away view's text.
+    @Published var viewingDistance: GlanceSizing.Distance {
+        didSet { defaults.set(viewingDistance.rawValue, forKey: "viewingDistance") }
+    }
+    /// Extra text scaling for every Relay screen (macOS apps do not get Dynamic Type).
+    @Published var textScale: Double { didSet { defaults.set(textScale, forKey: "textScale") } }
+
     static let sampleRates: [Double] = [0.2, 0.5, 1, 2, 4]
 
     var triggerConfig: FrameTrigger.Config {
@@ -112,6 +119,8 @@ final class Settings: ObservableObject {
         lookback = Lookback(seconds: number("lookback", 30))
         keepWindowLive = d.object(forKey: "keepWindowLive") == nil ? true : d.bool(forKey: "keepWindowLive")
         minImportance = defaults.string(forKey: "minImportance").flatMap(Importance.init(rawValue:)) ?? .normal
+        viewingDistance = d.string(forKey: "viewingDistance").flatMap(GlanceSizing.Distance.init(rawValue:)) ?? .desk
+        textScale = number("textScale", 1)
         hasAPIKey = apiKey() != nil
     }
 
