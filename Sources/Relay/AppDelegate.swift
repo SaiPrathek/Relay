@@ -37,6 +37,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         installMainMenu()
         buildBar()
         hotKey = HotKey { [weak self] in self?.model.toggleMonitoring() }
+        // Developer hook for scripted tests: posting this distributed notification
+        // presses Step away / I'm back.
+        DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("edu.cse518.relay.toggle"), object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.model.toggleMonitoring() }
+        }
         model.onMonitoringChanged = { [weak self] on in self?.setMonitorVisible(on) }
         model.onRecapChanged = { [weak self] recap in self?.showRecap(recap) }
         model.onTargetFrameChanged = { [weak self] in self?.positionOverlays() }
@@ -276,7 +282,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The monitoring view covers the watched window; the recap sits at its top-right.
     private func positionOverlays() {
         let area = model.target?.appKitFrame ?? NSScreen.main?.visibleFrame ?? .zero
-        monitorPanel?.setFrame(area, display: true)
+        // Browsers and Electron apps stop drawing a window that is completely covered,
+        // which would freeze what Relay sees. Leaving a thin strip of it uncovered
+        // keeps it drawing.
+        let cover = model.settings.keepWindowLive
+            ? NSRect(x: area.minX, y: area.minY + 3, width: area.width, height: area.height - 3) : area
+        monitorPanel?.setFrame(cover, display: true)
         if let recapPanel, let size = recapPanel.contentViewController?.view.fittingSize {
             let visible = NSScreen.screens.first { $0.frame.intersects(area) }?.visibleFrame ?? area
             var origin = NSPoint(x: area.maxX - size.width - 20, y: area.maxY - size.height - 20)

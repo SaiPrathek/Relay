@@ -66,7 +66,7 @@ A working list. Move items into the paper outline once they are settled, and del
 ## Open questions and risks
 
 - The pre-roll semantics changed (I-14): recording now starts when a window is chosen. Decide how the paper describes the 30-second history.
-- Chrome may stop drawing covered windows while the large view is up. Test this, and set up study machines accordingly.
+- Covered windows stop drawing (confirmed, I-18). This is mitigated by the 3-point strip. Check that it holds on study machines, including other browsers and full-screen windows.
 - Price and ticker updates are noisy. Should the importance rules or the large view filter them?
 - The simulated dashboards threaten external validity. Consider one real page, such as a live flight tracker, as a demonstration.
 - Everything was measured on one machine and one model. Note this as a limitation, and test at least one other model size if there is time.

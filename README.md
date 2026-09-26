@@ -40,7 +40,7 @@ Click ☆ next to any change, in the large view, the recap or History, to save i
 
 ## Demo dashboards
 
-Options › **Open Demo Dashboards** opens three simulated, deliberately crowded pages: flights, a live match, and a market watchlist. Each runs a scripted scenario with matched variants A, B and C. Use the dark strip at the bottom of the page to start the scenario and set the time between key events. URL options: `?variant=B&step=20&autostart=1`, and `jump=N` to show the page after its first N key events. With a local model, use at least 20–30 seconds between key events so each one is read before the next.
+Options › **Open Demo Dashboards** opens three simulated, deliberately crowded pages: flights, a live match, and a market watchlist. Each runs a scripted scenario with matched variants A, B and C. Use the dark strip at the bottom of the page to start the scenario and set the time between key events. URL options: `?variant=B&step=20&autostart=1`, `jump=N` to show the page after its first N key events, and `tag=run7` to add a tag to the window title so `--watch run7` finds exactly that window. With a local model, use at least 20–30 seconds between key events so each one is read before the next.
 
 ## Study console
 
