@@ -627,3 +627,63 @@ private func box(_ text: String, _ x: Double, _ y: Double, _ w: Double = 0.05, _
         #expect(values["status"] == "Final call")
     }
 }
+
+@Suite struct ScreenTextLogTests {
+    func boxes(_ lines: [String]) -> [TextBox] {
+        lines.enumerated().map { TextBox(text: $0.element, rect: CGRect(x: 0, y: Double($0.offset) * 0.05, width: 0.5, height: 0.04)) }
+    }
+
+    @Test func logsLinesThatAppearAndLeave() {
+        var log = ScreenTextLog()
+        _ = log.ingest(boxes(["PHASE 4/5 Tests: 96/248 passed"]), at: at(0))
+        let entry = log.ingest(boxes(["PHASE 4/5 Tests: 96/248 passed", "ERROR: TEST FAILED RefundTests"]), at: at(1))
+        let announced = entry.map { log.updates(for: $0).count }
+        #expect(announced == 1)
+        #expect(entry?.added == ["ERROR: TEST FAILED RefundTests"])
+        #expect(log.ingest(boxes(["PHASE 4/5 Tests: 96/248 passed", "ERROR: TEST FAILED RefundTests"]), at: at(2)) == nil)
+        let gone = log.ingest(boxes(["Fixing: rounding mode"]), at: at(3))
+        #expect(gone?.removed.count == 2)
+    }
+
+    /// A line shown only briefly still reaches the model and is reported once.
+    @Test func briefLinesReachTheModelAndAreReportedOnce() throws {
+        var log = ScreenTextLog()
+        _ = log.ingest(boxes(["Building"]), at: at(0))
+        let first = log.ingest(boxes(["Building", "WARNING: 3 deprecations"]), at: at(1))
+        let warning = try #require(first)
+        #expect(log.updates(for: warning).map(\.importance) == [.important])
+        _ = log.ingest(boxes(["Build succeeded"]), at: at(2))
+        let second = log.ingest(boxes(["Build succeeded", "WARNING: 3 deprecations"]), at: at(3))
+        let again = try #require(second)
+        #expect(log.updates(for: again).isEmpty)
+        #expect(log.unreadLines().map(\.line) == ["Building", "WARNING: 3 deprecations", "Build succeeded", "WARNING: 3 deprecations"])
+        log.markRead(through: at(2))
+        #expect(log.unreadLines().map(\.line) == ["WARNING: 3 deprecations"])
+    }
+
+    /// From run 4: text already on screen is not news, and a misread timestamp is the same line.
+    @Test func ignoresStartingTextAndMisreadRepeats() {
+        var log = ScreenTextLog()
+        func announce(_ line: String, _ t: TimeInterval) -> Int {
+            guard let entry = log.ingest(boxes([line]), at: at(t)) else { return -1 }
+            return log.updates(for: entry).count
+        }
+        #expect(announce("[15:34:34] TASK COMPLETE", 0) == 0)
+        #expect(announce("[15:48:10] ERROR: TEST FAILED Refund", 1) == 1)
+        #expect(announce("[15:48:101 ERROR: TEST FAILED Refund", 50) == 0)
+        #expect(announce("[15:58:10] ERROR: TEST FAILED Refund", 200) == 1)
+    }
+
+    @Test func keepsImportantLinesWhenThereAreTooMany() {
+        var log = ScreenTextLog()
+        _ = log.ingest(boxes((0..<50).map { "tick \($0)" } + ["TEST FAILED x"]), at: at(0))
+        let lines = log.unreadLines(limit: 5).map(\.line)
+        #expect(lines.count == 5 && lines.contains("TEST FAILED x"))
+    }
+
+    @Test func promptListsRecentLines() {
+        let text = ScreenReading.userText(windowTitle: "Claude", previous: nil, recent: ["[15:32:54] ERROR: TEST FAILED"])
+        #expect(text.contains("ERROR: TEST FAILED"))
+        #expect(!ScreenReading.userText(windowTitle: "Claude", previous: nil).contains("appeared"))
+    }
+}

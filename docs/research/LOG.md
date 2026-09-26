@@ -352,3 +352,40 @@ The user also wanted changes to be saved and exported.
 **For the paper.**
 - A second generality observation after I-17: agent and coding-task windows are a plausible use case, and the timing was good (2–28 s).
 - The failure mode is **rating, not detection**: the one event the user needed was seen within 3 s and then hidden by the importance rating and the lookback. This argues for evaluating recall of *surfaced* events, not detected ones.
+
+## I-20 · Never miss a change: a lossless text log of every frame (2026-09-26)
+
+**Problem.** The user's requirement: *no change on screen may be missed*, even if processing takes a while. In I-19, the warning and "build succeeded" were never recorded. Each was on screen for about 25 s, but the pipeline only read the **latest** frame when the model was free (12–20 s per reading) and only the fields it already knew.
+
+**Tried and kept.**
+- **Every changed frame goes into the pipeline.** Each frame from the window stream (2 fps) is read with on-device text recognition on a serial queue, in order (about 0.2 s per frame).
+  - Lines that appear or disappear are appended to `screen-text.jsonl` in the session. This is text only; screenshots are still never saved.
+  - If the queue ever holds 20 frames, the skipped frames are counted in the log, so a gap is never silent. Queued frames are copied, so they don't hold the stream's buffers.
+- **Urgent lines become updates at once.** A new line with a failure, warning or completion word (I-19's rating) becomes an update immediately.
+  - Text already on screen when recording starts is treated as a baseline, not news.
+  - A repeat is reported again only after 120 s, and repeats are compared on letters only, because OCR misreads timestamps ("15:48:10]" as "15:48:101").
+- **The model receives everything it missed.** Each model reading gets, besides the screenshot, every line that appeared since its previous reading, with times; up to 40, urgent lines first. The lines are marked read only if the reading succeeds, so this batches the backlog naturally. A backlog of lines also overrides the "screen looks the same" skip.
+- **Away view redesigned** at the user's request:
+  - the main change (most urgent in the lookback, else the newest) at the top, with its rating and age, and "Now: headline" below it;
+  - the key facts as small tiles;
+  - a scrollable stack of *every* change in the session, newest first, with changes from before the user left dimmed.
+
+**Evidence (run 4, same simulated task as I-19, Claude app in front, away 15:44:31 to the end).**
+- 98 text-log entries, 272 lines, **0 frames skipped**.
+
+| Event | I-19 run 2 | Run 4 |
+|---|---|---|
+| Build warning | missed | **+0 s**, important |
+| Build succeeded | missed | +18 s (model) |
+| Test failed | +3 s, routine | **+0 s**, action |
+| Task complete | +2 s, important | **+1 s**, action |
+
+- Problems in run 4, fixed afterwards and covered by unit tests (60 pass):
+  - text already on screen from earlier runs was announced at start (4 false actions);
+  - one failure was announced twice because of the misread timestamp.
+- Still open:
+  - terminal lines wrap in the narrow panel, so titles are cut ("WARNING: 3 deprecation war");
+  - the model's alert field sometimes jumps between lines of the log;
+  - the away view has not been checked visually.
+
+**For the paper.** A design principle for monitoring tools: *separate capture from interpretation*. Capture must be lossless and cheap (OCR of every frame, at about 0.2 s), and interpretation can lag (the model at 12–20 s) as long as it receives the full backlog. This turned "missed" into "0–18 s late".

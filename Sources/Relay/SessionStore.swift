@@ -125,6 +125,12 @@ final class SessionStore: ObservableObject {
         saveInfo()
     }
 
+    /// Lines that appeared on or left the screen (text only; screenshots are never saved).
+    func record(_ entry: ScreenTextLog.Entry) {
+        guard current != nil else { return }
+        append(entry, to: "screen-text.jsonl")
+    }
+
     /// Ends the recording and returns it, or nil when nothing was recording.
     @discardableResult
     func end() -> SessionInfo? {

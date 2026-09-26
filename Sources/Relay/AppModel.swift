@@ -72,6 +72,11 @@ final class AppModel: ObservableObject {
     /// Changed frames since the last switch, to check the window keeps drawing while covered.
     private var framesSinceSwitch = 0
     private var lastSwitchAt = Date()
+    /// Every changed frame's text, so nothing shown briefly is missed (see ScreenTextLog).
+    private var textLog = ScreenTextLog()
+    private let lineQueue = DispatchQueue(label: "edu.cse518.relay.lines", qos: .userInitiated)
+    private var linesPending = 0
+    private var linesSkipped = 0
 
     var isRecording: Bool { target != nil }
     var monitoring: Bool { attention.monitoring }
@@ -97,6 +102,8 @@ final class AppModel: ObservableObject {
         timeline.reset()
         timeline.startTracking(at: now)
         store = SnapshotStore(requiredReads: settings.requiredReads)
+        textLog.reset()
+        linesSkipped = 0
         layout = Layout()
         fieldsLocated = 0
         trigger = FrameTrigger(config: settings.triggerConfig)
@@ -192,6 +199,7 @@ final class AppModel: ObservableObject {
         framesChanged += 1
         framesSinceSwitch += 1
         trigger.frameChanged(dirty: frame.dirty, resized: frame.resized, now: frame.at)
+        readLines(frame)
         if frame.resized, let size = target.flatMap({ WatchTarget.currentFrame(of: $0.windowID) })?.size {
             stream?.update(size: size, fps: settings.sampleRate)
         }
@@ -256,6 +264,43 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Reads the text of every changed frame, in order, into the text log. Text
+    /// recognition takes about 0.2 s, so at 2 frames a second the queue stays short.
+    private func readLines(_ frame: WindowStream.Frame) {
+        guard linesPending < 20 else {
+            linesSkipped += 1
+            return
+        }
+        linesPending += 1
+        // Frames waiting in the queue would hold the stream's few buffers, so copy them.
+        let copy = linesPending > 2 ? frame.image() : nil
+        let windowID = target?.windowID
+        lineQueue.async { [weak self] in
+            let boxes = (copy ?? frame.image()).flatMap { try? TextReader.read($0) }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self?.linesRead(boxes, at: frame.at, windowID: windowID) }
+            }
+        }
+    }
+
+    private func linesRead(_ boxes: [TextBox]?, at date: Date, windowID: CGWindowID?) {
+        linesPending -= 1
+        guard let boxes, target != nil, target?.windowID == windowID else { return }
+        let skipped = linesSkipped
+        linesSkipped = 0
+        if skipped > 0 { Diagnostics.log("text log: \(skipped) frames skipped because the queue was full") }
+        guard let entry = textLog.ingest(boxes, at: date, skipped: skipped) else { return }
+        sessions.record(entry)
+        let updates = textLog.updates(for: entry)
+        for update in updates {
+            timeline.record(update, now: Date())
+            sessions.record(update)
+            study.log("update-detected", "\(update.importance.rawValue): \(update.title) [line]")
+        }
+        // The model reads everything that appeared; urgent lines are read at once.
+        if !entry.added.isEmpty { trigger.requestModel(updates.isEmpty ? .content : .check) }
+    }
+
     /// Re-reads the known fields with on-device text recognition.
     private func readText() async {
         guard !layout.isEmpty, let frame = latest, !textBusy else { return }
@@ -310,7 +355,9 @@ final class AppModel: ObservableObject {
         guard let image = frame.image() else { return }
         let thumbnail = image.thumbnail()
         // Heartbeats and background changes are skipped when the window looks the same.
-        if reason == .heartbeat || reason == .content, !gate.shouldSend(thumbnail, now: frame.at) { return }
+        // Unless text appeared that the model has not seen yet, which may already be gone.
+        let recent = textLog.unreadLines()
+        if reason == .heartbeat || reason == .content, recent.isEmpty, !gate.shouldSend(thumbnail, now: frame.at) { return }
         guard let jpeg = image.jpegForVision() else { return }
         let started = Date()
         let changedFrames = framesChanged
@@ -319,10 +366,11 @@ final class AppModel: ObservableObject {
         do {
             let observation = try await ScreenReader.observe(
                 jpeg: jpeg, windowTitle: target.displayName, focus: focus, previous: store.current,
-                backend: settings.backend, model: settings.activeModel, apiKey: apiKey)
+                recent: ScreenReading.recentLines(recent), backend: settings.backend, model: settings.activeModel, apiKey: apiKey)
             let text = await located ?? []
             guard self.target?.windowID == target.windowID else { return }
             gate.markSent(thumbnail, now: frame.at)
+            if let last = recent.last { textLog.markRead(through: last.at) }
             let commit = store.commitModel(observation.snapshot(at: frame.at), described: observation.changes)
             publish(commit)
             // Locate the fields as they appeared in this frame, for fast text reads.

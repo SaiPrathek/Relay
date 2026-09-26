@@ -151,11 +151,25 @@ public enum ScreenReading {
         return "Previous observation: \(snapshot.headline)" + (fields.isEmpty ? "" : " — \(fields)")
     }
 
-    public static func userText(windowTitle: String, previous: Snapshot?) -> String {
-        "Window: \(windowTitle)\n\(previousDescription(previous))"
+    public static func userText(windowTitle: String, previous: Snapshot?, recent: [String] = []) -> String {
+        var text = "Window: \(windowTitle)\n\(previousDescription(previous))"
+        if !recent.isEmpty {
+            text += "\nText that appeared on screen since the previous observation, oldest first. "
+                + "Some of it may no longer be visible; report anything that matters, such as a failure, "
+                + "warning or finished task:\n" + recent.joined(separator: "\n")
+        }
+        return text
     }
 
-    public static func requestBody(jpeg: Data, windowTitle: String, previous: Snapshot?, model: String) throws -> Data {
+    /// Lines from the text log, with the time each appeared, for `userText`.
+    public static func recentLines(_ lines: [(at: Date, line: String)]) -> [String] {
+        let format = DateFormatter()
+        format.dateFormat = "HH:mm:ss"
+        return lines.map { "[\(format.string(from: $0.at))] \($0.line)" }
+    }
+
+    public static func requestBody(jpeg: Data, windowTitle: String, previous: Snapshot?, recent: [String] = [],
+                                   model: String) throws -> Data {
         let body: [String: Any] = [
             "model": model,
             "max_tokens": 4000,
@@ -172,7 +186,7 @@ public enum ScreenReading {
                         "type": "image",
                         "source": ["type": "base64", "media_type": "image/jpeg", "data": jpeg.base64EncodedString()],
                     ],
-                    ["type": "text", "text": userText(windowTitle: windowTitle, previous: previous)],
+                    ["type": "text", "text": userText(windowTitle: windowTitle, previous: previous, recent: recent)],
                 ],
             ]],
         ]
