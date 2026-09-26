@@ -14,7 +14,9 @@ public struct FrameTrigger: Sendable {
     public struct Config: Equatable, Sendable {
         public var settle: TimeInterval = 0.4
         public var maxWait: TimeInterval = 3
-        /// Share of the window that counts as a new page (scroll, navigation).
+        /// Share of the window that must change in a single frame to count as a new
+        /// page (scroll, navigation). Judged per frame, so small changes that pile up
+        /// during a long animation never add up to one.
         public var bigChange: Double = 0.4
         /// Least time between model readings caused by changes outside known fields.
         public var modelInterval: TimeInterval = 30
@@ -51,6 +53,12 @@ public struct FrameTrigger: Sendable {
     private var lastChange: Date?
     private var dirty: [CGRect] = []
     private var resized = false
+    private var burstFrames = 0
+    private var burstMaxFrame = 0.0
+    /// How the last settled change was judged, for diagnostics; `settled` counts them.
+    public private(set) var lastSettle = ""
+    public private(set) var lastSettleReason: ModelReason?
+    public private(set) var settled = 0
     private var lastModelAt: Date?
     private var pendingModel: ModelReason?
 
@@ -69,6 +77,8 @@ public struct FrameTrigger: Sendable {
         lastChange = now
         dirty.append(contentsOf: rects)
         self.resized = self.resized || resized
+        burstFrames += 1
+        burstMaxFrame = max(burstMaxFrame, Self.coverage(rects))
     }
 
     /// Asks the model for a reading as soon as possible.
@@ -113,20 +123,36 @@ public struct FrameTrigger: Sendable {
             lastChange = nil
             dirty = []
             resized = false
+            burstFrames = 0
+            burstMaxFrame = 0
         }
         let touched = Self.cells(dirty)
         let coverage = Double(touched.count) / Double(Self.columns * Self.rows)
-        let big = resized || coverage >= config.bigChange
+        let big = resized || burstMaxFrame >= config.bigChange
+        lastSettle = String(format: "union %.0f%%, largest frame %.0f%%, %d frames over %.1f s%@",
+                            coverage * 100, burstMaxFrame * 100, burstFrames,
+                            (lastChange ?? .distantPast).timeIntervalSince(burstStart ?? .distantPast),
+                            resized ? ", resized" : "")
+        settled += 1
+        lastSettleReason = nil
         let inRegions = Set(Self.cells(regions))
         let outside = touched.filter { !inRegions.contains($0) && noise[$0] < 0.5 }
         // Learn the background noise after deciding, so a first change always counts.
         for i in noise.indices { noise[i] = noise[i] * 0.8 + (touched.contains(i) ? 0.2 : 0) }
         if big {
+            lastSettleReason = .layout
             pendingModel = Self.stronger(pendingModel, .layout)
             return false
         }
-        if !outside.isEmpty { pendingModel = Self.stronger(pendingModel, .content) }
+        if !outside.isEmpty {
+            lastSettleReason = .content
+            pendingModel = Self.stronger(pendingModel, .content)
+        }
         return !regions.isEmpty && dirty.contains { d in regions.contains { $0.intersects(d) } }
+    }
+
+    static func coverage(_ rects: [CGRect]) -> Double {
+        Double(cells(rects).count) / Double(columns * rows)
     }
 
     static func cells(_ rects: [CGRect]) -> Set<Int> {

@@ -66,6 +66,7 @@ final class AppModel: ObservableObject {
     private var lastFrameCheck = Date.distantPast
     private var streamRestarts = 0
     private var framesChanged = 0
+    private var loggedSettles = 0
 
     var isRecording: Bool { target != nil }
     var monitoring: Bool { attention.monitoring }
@@ -233,6 +234,12 @@ final class AppModel: ObservableObject {
             confirmAt = nil
             if textBusy { textWanted = true } else { Task { await readText() } }
         }
+        if trigger.settled != loggedSettles {
+            loggedSettles = trigger.settled
+            if let reason = trigger.lastSettleReason, reason == .layout {
+                Diagnostics.log("trigger \(reason.rawValue): \(trigger.lastSettle)")
+            }
+        }
         if let reason = read?.model, !reading, latest != nil {
             // Claimed here, so the next tick cannot start a second reading.
             trigger.modelStarted(now: now)
@@ -269,8 +276,10 @@ final class AppModel: ObservableObject {
             if result.pending { confirmAt = Date().addingTimeInterval(0.25) }
             if let commit = result.commit {
                 publish(commit)
-                // Let the model confirm the change and pick up anything related.
-                trigger.requestModel(.check)
+                // The model confirms important changes at once. Routine ones (a price
+                // ticking) wait for the ordinary rate limit, or the model would never rest.
+                let important = commit.updates.contains { $0.importance != .normal }
+                trigger.requestModel(important ? .check : .content)
                 Diagnostics.log(String(format: "text read committed in %.2f s: %@", lastTextDuration ?? 0,
                                        commit.updates.map(\.title).joined(separator: "; ")))
             }

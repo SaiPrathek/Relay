@@ -331,6 +331,16 @@ private func box(_ text: String, _ x: Double, _ y: Double, _ w: Double = 0.05, _
         #expect(t.poll(now: at(11)) == .init(text: false, model: .layout))
     }
 
+    @Test func smallChangesPilingUpAreNotANewPage() {
+        var t = trigger()
+        // An animation that never settles, touching a different strip each frame.
+        for i in 0..<12 {
+            t.frameChanged(dirty: [CGRect(x: 0, y: Double(i) * 0.08, width: 1, height: 0.08)], now: at(10 + Double(i) * 0.25))
+        }
+        #expect(t.poll(now: at(13.1))?.model != .layout)
+        #expect(t.lastSettleReason == .content)
+    }
+
     @Test func outsideChangesAskTheModelAtMostEveryInterval() {
         var t = trigger()
         let elsewhere = CGRect(x: 0.05, y: 0.7, width: 0.2, height: 0.05)
@@ -552,6 +562,19 @@ private func box(_ text: String, _ x: Double, _ y: Double, _ w: Double = 0.05, _
         ]
         #expect(DeltaEngine.updates(updates, since: at(10)).map(\.title) == ["gate", "routine"])
         #expect(DeltaEngine.updates(updates, since: at(10), minimum: .important).map(\.title) == ["gate"])
+    }
+
+    @Test func routineTicksAreMergedPerField() {
+        let updates = [
+            RelayUpdate(at: at(1), title: "Price: $182.40 → $182.46", field: "Price"),
+            RelayUpdate(at: at(5), title: "Alert: not triggered → TRIGGERED", importance: .action, field: "Alert"),
+            RelayUpdate(at: at(9), title: "Price: $182.46 → $185.20", field: "Price"),
+            RelayUpdate(at: at(13), title: "Price: $185.20 → $185.23", field: "Price"),
+        ]
+        let shown = DeltaEngine.updates(updates, since: at(0))
+        #expect(shown.map(\.title) == ["Price: $182.40 → $185.23", "Alert: not triggered → TRIGGERED"])
+        #expect(shown[0].detail == "3 updates")
+        #expect(DeltaEngine.updates(updates, since: at(0), condense: false).count == 4)
     }
 
     @Test func lookbackStart() {

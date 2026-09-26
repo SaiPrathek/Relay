@@ -236,3 +236,52 @@ The user also wanted changes to be saved and exported.
 **Consequence to revisit.** The abstract's "thirty-second rolling history before tracking began" now appears only as the recap's "just before you left" section, because recording starts as soon as a window is chosen. Either the paper frames it that way, or a pre-roll comes back in another form.
 
 **For the paper.** A formative design iteration: an internal state with no visible outcome confuses users. It also informs the study: which controls participants need to understand.
+
+## I-15 · Measure before tuning: the suspected cause was wrong (2026-09-26)
+
+**Problem.** In I-13, a model reading for a "new page" happened about every 15 s. The guess was that small changes, piling up over a burst, were adding up past the 40% threshold.
+
+**Tried.** Before changing anything, each settled change was logged with the union of its changes, its largest single frame, and the number of frames over how long.
+
+**Evidence.** Markets dashboard, about 5 minutes:
+- Every new-page decision followed a genuinely large single frame: 100% when a session started, 95–96% when the page redrew after Reset.
+- The constantly repricing watchlist caused only one "other content" reading in 5 minutes. The noise mask had learned it.
+
+**Outcome.** The hypothesis was rejected. The logging stays, reduced to new-page decisions only.
+
+**For the paper.** A method note: instrument first, since the obvious explanation was wrong. The noise-mask result also supports the claim that background churn costs little.
+
+## I-16 · Routine changes should not drive the model (2026-09-26)
+
+**Problem.** The markets page deliberately wiggles the watched price every 4 s. Each wiggle was committed from text (correctly), and every text commit then asked the model to confirm it. The model could end up running nonstop, and each wiggle was also a separate row in the large view.
+
+**Tried and kept.**
+- **Confirm by importance.** Only important and action changes get an immediate model confirmation. Routine ones wait for the ordinary rate limit of one reading per 30 s.
+- **Merged routine rows.** The large view merges routine updates to the same field within the lookback window into one row, for example "Price: $182.40 → $185.23 · 3 updates". Important and action updates always stay separate, and the session files keep every update. Updates now record which field they lead with.
+- **New page judged per frame.** A single frame must change at least 40% of the window. Small changes that pile up during an animation that never settles no longer add up to a new page.
+
+**Evidence.** 54 unit tests pass, including the merging and per-frame cases.
+- **During your own use (not controlled):** model readings were paced at one every 13–30 s, with checks only after important changes.
+- **Not measured:** a clean before/after on the markets scenario. The run was interrupted when a different window was chosen.
+
+**For the paper.** Importance should decide not only what is shown but also how much computation a change deserves: an attention budget for the system itself.
+
+## I-17 · First use on a real app: a chat window (2026-09-26, observation)
+
+**Setup.** Uncontrolled. The user pointed Relay at the Claude desktop app while a conversation was running.
+
+**Observations.**
+- Text reads worked on real UI text, committing in 0.11–0.17 s:
+  - status "Flagged" → "Waiting for Claude..."
+  - the model picker changing to "Sonnet 5 Medium"
+  - progress text "Step 2/5 - Exploring the codebase"
+- While a reply streams in, 41–45% of the window changes in each frame as the transcript reflows. That sits just above the new-page threshold, so the model re-learned the layout repeatedly.
+- Only 1–2 of 4 fields could be located. Chat values are long sentences that text recognition splits across several lines.
+- Sentence-length values produce unhelpful titles, for example "Status: Waiting for Claude... → Recording sounds good - go ahead…".
+
+**Ideas.**
+- Allow a value to span several lines when locating it.
+- Treat a continuously scrolling window as "streaming" and wait for it to settle, rather than re-learning on every frame.
+- Ask the model for short values.
+
+**For the paper.** A limitations and generality discussion: dashboard-like pages with short, fixed-position facts suit the fast path, while conversational or streaming interfaces need the model path or a different summary strategy.
