@@ -234,6 +234,19 @@ func at(_ s: TimeInterval) -> Date { t0.addingTimeInterval(s) }
         let u = ChangeDetector.updates(previous: snap([]), current: snap([]), described: described, at: at(1))
         #expect(u.map(\.title) == ["Goal"])
     }
+
+    /// From I-19: a failed test in a routine field was hidden from the recap.
+    @Test func ratesFailuresWarningsAndCompletionByValue() {
+        let rate = { ChangeDetector.importance(label: "Tests run", value: $0) }
+        #expect(rate("X Test failed: RefundTests.testPartialRefundRounding") == .action)
+        #expect(rate("ERROR: build stopped") == .action)
+        #expect(rate("DONE - waiting for your review") == .action)
+        #expect(rate("TASK COMPLETE - 37 files changed") == .action)
+        #expect(rate("3 deprecation warnings in LedgerStore.swift") == .important)
+        #expect(rate("96/248 passed") == .normal)
+        #expect(rate("248 passed, 0 errors") == .normal)
+        #expect(rate("Phase 2/5 done") == .normal)
+    }
 }
 
 @Suite struct ChangeDetectorEdgeTests {

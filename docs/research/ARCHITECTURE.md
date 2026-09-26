@@ -25,6 +25,7 @@ SnapshotStore ─ model readings commit at once
   │             important text changes get an immediate model check; routine ones wait
   ▼
 ChangeDetector ─ field-by-field comparison → updates rated action / important / normal
+  │              by field label and by words in the value (failed/error, done…, warning)
   ▼
 Timeline (updates) ─► large view: "changed in the last N", with "was X" on each field;
                   │                routine updates to one field merged into one row
