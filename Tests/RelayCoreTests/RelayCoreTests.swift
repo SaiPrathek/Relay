@@ -754,3 +754,73 @@ private func box(_ text: String, _ x: Double, _ y: Double, _ w: Double = 0.05, _
         #expect(s.summary == "Away 4 min 12 s · 4 changes, 1 needs action · 1 routine condensed")
     }
 }
+
+// MARK: - Performance models and text entry (UI overhaul, P2)
+
+@Suite struct PerformanceModelTests {
+    @Test func klmSumsOperators() {
+        let klm = KLM(keystroke: 0.2)
+        #expect(abs(klm.time(KLM.parse("M P BB")) - (1.35 + 1.1 + 0.2)) < 1e-9)
+        // Homing, thinking, typing "abc" and Return.
+        #expect(abs(klm.time(KLM.parse("H M K[abc] K")) - (0.4 + 1.35 + 0.8)) < 1e-9)
+        #expect(KLM.parse("R(0.5) K").count == 2)
+        let times = Dictionary(uniqueKeysWithValues: KLM.tasks.map { ($0.name, klm.time(KLM.parse($0.script))) })
+        #expect(times["Set focus: inline field + suggestion"]! < times["Set focus: inline field"]!)
+        #expect(times["Set focus: inline field"]! < times["Set focus: alert dialog (before)"]!)
+    }
+
+    @Test func hickHymanBits() {
+        #expect(abs(HickHyman.bits(choices: 7) - 3) < 1e-9)
+        #expect(abs(HickHyman.bits(probabilities: [1, 1, 1]) - HickHyman.bits(choices: 3)) < 1e-9)
+        // Uneven use carries less information than the same number of equal choices.
+        #expect(HickHyman.bits(probabilities: [8, 1, 1]) < HickHyman.bits(probabilities: [1, 1, 1]))
+        #expect(MenuSpec.options.items.count == MenuSpec.optionsBefore.items.count - 1)
+    }
+
+    @Test func fittsIndexOfDifficulty() {
+        #expect(abs(Fitts.indexOfDifficulty(distance: 300, width: 100) - 2) < 1e-9)
+        let row = Fitts.row(screen: "s", target: ("b", CGRect(x: 300, y: 0, width: 20, height: 20)),
+                            from: ("a", CGRect(x: 0, y: 0, width: 20, height: 20)))
+        #expect(row.distance == 300 && row.width == 20 && row.tooSmall)
+        #expect(abs(row.id - 4) < 1e-9)
+    }
+}
+
+@Suite struct TextEntryTests {
+    @Test func msdAndErrorRate() {
+        #expect(TextEntryMetrics.msd("kitten", "sitting") == 3)
+        #expect(TextEntryMetrics.msd("the quick brown fox", "the quixk brown fox") == 1)
+        #expect(abs(TextEntryMetrics.errorRate(presented: "the quick brown fox", transcribed: "the quixk brown fox") - 100.0 / 19) < 1e-9)
+        #expect(TextEntryMetrics.msd("", "abc") == 3)
+    }
+
+    @Test func wpmAndKspc() {
+        // 11 characters in 2 s: (11 − 1) / 2 × 60 / 5 = 60 wpm.
+        #expect(TextEntryMetrics.wpm(transcribed: "hello world", seconds: 2) == 60)
+        var tracker = KeystrokeTracker()
+        let t = Date(timeIntervalSince1970: 0)
+        tracker.edit(from: "", to: "R", at: t)
+        tracker.edit(from: "R", to: "RA", at: t.addingTimeInterval(0.3))
+        tracker.edit(from: "RA", to: "RAx", at: t.addingTimeInterval(0.6))
+        tracker.edit(from: "RAx", to: "RA", at: t.addingTimeInterval(0.8))
+        tracker.accept(at: t.addingTimeInterval(1.4))
+        let s = tracker.summary(final: "RA 218", presented: "RA 218")
+        #expect(s.keystrokes == 5 && s.suggestionsAccepted == 1)
+        #expect(abs(s.kspc - 5.0 / 6) < 1e-9)
+        #expect(s.errorRate == 0)
+    }
+
+    @Test func suggestsIdentifiersFromTheScreen() {
+        let engine = SuggestionEngine(lines: [
+            "RA 218 Lisbon Gate B18 Boarding",
+            "RA 305 Porto Gate C2 On time",
+            "Departures · SkyPort",
+        ])
+        let ra = engine.suggest(for: "RA")
+        #expect(ra.count <= 3)
+        #expect(ra.contains("RA 218") && ra.contains("RA 305"))
+        #expect(engine.suggest(for: "Flight li").first == "Flight Lisbon")
+        #expect(engine.suggest(for: "Gate ").contains("Gate B18"))
+        #expect(engine.suggest(for: "").isEmpty)
+    }
+}

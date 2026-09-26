@@ -37,6 +37,9 @@ final class AppModel: ObservableObject {
     @Published private(set) var lastTextDuration: TimeInterval?
     @Published private(set) var fieldsLocated = 0
     @Published private(set) var cameraFacing: Bool?
+    /// Lines of text now on the watched window, for Focus suggestions (updated at most once a second).
+    @Published private(set) var screenLines: [String] = []
+    private var screenLinesAt = Date.distantPast
     @Published var problem: Problem?
     /// Optional hint for the model, e.g. "Flight RA 218" or "ACME above $185".
     @Published var focus = ""
@@ -294,6 +297,10 @@ final class AppModel: ObservableObject {
         linesSkipped = 0
         if skipped > 0 { Diagnostics.log("text log: \(skipped) frames skipped because the queue was full") }
         guard let entry = textLog.ingest(boxes, at: date, skipped: skipped) else { return }
+        if date.timeIntervalSince(screenLinesAt) >= 1 {
+            screenLinesAt = date
+            screenLines = Array(textLog.visible.values).sorted()
+        }
         sessions.record(entry)
         let updates = textLog.updates(for: entry)
         for update in updates {
