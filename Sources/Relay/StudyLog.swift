@@ -1,15 +1,5 @@
 import Foundation
-
-struct StudyEntry: Codable, Identifiable {
-    var id = UUID()
-    var at: Date
-    var participant: String
-    var condition: String
-    /// "researcher" for marks made in the study console, "relay" for what the app did.
-    var source: String
-    var kind: String
-    var detail: String
-}
+import RelayCore
 
 /// Append-only study log. Relay records its own switches and recaps automatically;
 /// the researcher records ground truth (physical away/return, noticed updates, answers).

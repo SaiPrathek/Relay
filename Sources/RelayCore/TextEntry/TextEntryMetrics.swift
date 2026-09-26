@@ -78,6 +78,17 @@ public struct KeystrokeTracker: Equatable, Sendable {
         public var kspc: Double
         /// Only when a phrase was presented (the text-entry task).
         public var errorRate: Double?
+
+        public init(text: String, keystrokes: Int, suggestionsAccepted: Int, seconds: Double, wpm: Double, kspc: Double,
+                    errorRate: Double?) {
+            self.text = text
+            self.keystrokes = keystrokes
+            self.suggestionsAccepted = suggestionsAccepted
+            self.seconds = seconds
+            self.wpm = wpm
+            self.kspc = kspc
+            self.errorRate = errorRate
+        }
     }
 
     public func summary(final text: String, presented: String? = nil) -> Summary {

@@ -291,7 +291,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showStudy() {
-        studyWindow = studyWindow ?? makeWindow(title: "Relay Study Console", view: StudyView(study: model.study))
+        studyWindow = studyWindow ?? makeWindow(title: "Relay Study Console", view: StudyHost(study: model.study))
         present(studyWindow!)
     }
 
@@ -312,7 +312,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func showSummary(_ summary: SessionSummary) {
         summaryWindow?.close()
-        let window = makeWindow(title: "Recording Stopped", view: SessionSummaryView(
+        let window = makeWindow(title: "Recording Stopped", view: SummaryHost(
             summary: summary, sessions: model.sessions,
             export: { [weak self] info, format in self?.export(info, as: format) },
             openHistory: { [weak self] in

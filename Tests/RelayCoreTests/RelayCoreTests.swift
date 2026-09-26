@@ -824,3 +824,76 @@ private func box(_ text: String, _ x: Double, _ y: Double, _ w: Double = 0.05, _
         #expect(engine.suggest(for: "").isEmpty)
     }
 }
+
+// MARK: - Evaluation tooling (UI overhaul, P3)
+
+@Suite struct EvaluationTests {
+    @Test func balancedLatinSquare() {
+        for n in [3, 4] {
+            let rows = LatinSquare.balanced(n)
+            #expect(rows.count == (n % 2 == 0 ? n : 2 * n))
+            // Each condition once per position in every n rows.
+            for position in 0..<n {
+                #expect(Set(rows.prefix(n).map { $0[position] }).count == n)
+            }
+            // Each ordered pair of neighbours equally often (first-order carry-over).
+            var pairs: [String: Int] = [:]
+            for row in rows { for i in 0..<(n - 1) { pairs["\(row[i])>\(row[i + 1])", default: 0] += 1 } }
+            #expect(pairs.count == n * (n - 1))
+            #expect(Set(pairs.values).count == 1)
+        }
+    }
+
+    @Test func conditionsAndVariantsAreNotConfounded() {
+        var counts: [String: Int] = [:]
+        for p in 1...18 {
+            for step in LatinSquare.plan(participant: "P\(p)", conditions: ["baseline", "manual", "camera"], variants: ["A", "B", "C"]) {
+                counts["\(step.condition)-\(step.variant)", default: 0] += 1
+            }
+        }
+        #expect(counts.count == 9 && Set(counts.values) == [6])
+        #expect(LatinSquare.number("P07") == 7)
+    }
+
+    @Test func susAndTLXScoring() {
+        // All neutral answers give 50; the best possible answers give 100.
+        #expect(Questionnaires.sus(Array(repeating: 3, count: 10)) == 50)
+        #expect(Questionnaires.sus([5, 1, 5, 1, 5, 1, 5, 1, 5, 1]) == 100)
+        #expect(Questionnaires.sus([4, 2, 4, 2, 4, 2, 4, 2, 4, 2]) == 75)
+        #expect(Questionnaires.sus([3, 3]) == nil)
+        #expect(Questionnaires.rawTLX([50, 20, 70, 30, 60, 10]) == 40)
+        #expect(Questionnaires.weightedTLX([50, 20, 70, 30, 60, 10], weights: [5, 0, 4, 2, 3, 1]) == (250.0 + 280 + 60 + 180 + 10) / 15)
+        #expect(Questionnaires.weightedTLX([50, 20, 70, 30, 60, 10], weights: [1, 1, 1, 1, 1, 1]) == nil)
+    }
+
+    @Test func measuresFromTheLog() {
+        let t = Date(timeIntervalSince1970: 0)
+        func e(_ s: Double, _ source: String, _ kind: String, _ detail: String = "", condition: String = "camera") -> StudyEntry {
+            StudyEntry(at: t.addingTimeInterval(s), participant: "P01", condition: condition, source: source, kind: kind, detail: detail)
+        }
+        let log = [
+            e(0, "researcher", "participant-away"),
+            e(2.5, "relay", "monitor-on"),
+            e(10, "relay", "update-detected", "action: TEST FAILED [line]"),
+            e(11, "relay", "update-detected", "normal: tick [text]"),
+            e(14, "researcher", "noticed-update"),
+            e(20, "researcher", "participant-returned"),
+            e(21, "relay", "monitor-off"),
+            e(24, "relay", "recap-dismissed", "visible=3.4s"),
+            e(26, "researcher", "resumed-task"),
+            e(30, "relay", "monitor-on"),
+            e(31, "researcher", "false-switch"),
+            e(0, "researcher", "noticed-update", condition: "manual"),
+        ]
+        let rows = StudyMeasures.rows(log)
+        #expect(rows.map(\.condition) == ["camera", "manual"])
+        let camera = rows[0]
+        #expect(camera.timesToNotice == [4])
+        #expect(camera.resumptionLags == [6])
+        #expect(camera.switchLatencies == [2.5])
+        #expect(camera.switches == 2 && camera.falseSwitchRate == 0.5)
+        #expect(camera.recapDwell == [3.4])
+        #expect(rows[1].timesToNotice.isEmpty)
+        #expect(StudyMeasures.csv(rows).split(separator: "\n").count == 3)
+    }
+}
