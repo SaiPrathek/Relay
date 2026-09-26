@@ -10,6 +10,7 @@ struct Renders {
     var failures: [String] = []
     /// Control frames per render, from `.relayTarget`.
     var frames: [String: [TargetFrame]] = [:]
+    var sizes: [String: CGSize] = [:]
 
     mutating func add<V: View>(_ name: String, scheme: Offscreen.Scheme, size: CGSize? = nil, _ view: V) {
         let box = FrameBox()
@@ -17,7 +18,7 @@ struct Renders {
             MainActor.assumeIsolated { box.frames = value }
         }
         do {
-            try Offscreen.write(probed, scheme: scheme, size: size, to: out.appendingPathComponent("\(name).png"))
+            sizes[name] = try Offscreen.write(probed, scheme: scheme, size: size, to: out.appendingPathComponent("\(name).png"))
             written.append(name)
             frames[name] = box.frames
         } catch {

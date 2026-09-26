@@ -435,3 +435,47 @@ The user also wanted changes to be saved and exported.
 **Evidence.** 64 unit tests pass, including the visual-angle arithmetic, the MHP predictions, choosing the main change, the away/before split and triage order. 14 renders were checked by eye: 3 scenarios × light/dark for the away view and the recap, plus the room-distance and large-text variants.
 
 **For the paper.** Design section: how each layout choice maps to a Gestalt law, glance sizing from visual angle instead of guessed font sizes, and redundant coding for accessibility.
+
+## I-23 · Control bar and a predictive Focus field (2026-09-26)
+
+**Problem.**
+- Setting a focus meant: open Options, choose "Set Focus…", then type into a modal dialog that took focus away from the watched app.
+- The bar's most frequent action (Step away) was the same size as rarely used buttons.
+- A small Quit ✕ sat next to the drag grip, where it could be hit by mistake.
+- The bar was always dark.
+
+**Changes.**
+- **Bar.**
+  - It follows the system appearance.
+  - Status is shown with a symbol and text.
+  - Step away / I'm back is the widest target (118 × 44 pt) and shows its shortcut.
+  - Quit moved into Options.
+  - Options is defined once as data (`MenuSpec`), used both to draw the menu and for the audit, and went from 6 to 5 items.
+- **Predictive Focus field.**
+  - A chip under the bar opens an inline field. The bar, a non-activating panel, is made key without activating Relay.
+  - The field offers up to 3 suggestions from the text on screen (`SuggestionEngine`, built from the new text log):
+    - short identifiers with numbers ("RA 218") rank first;
+    - suggestions complete the word being typed;
+    - after a space, they predict the next word.
+  - Tab or ⌥1 accepts the first suggestion, ⌥2 and ⌥3 the others. Return saves, Esc cancels.
+- **Text-entry measures.** Each Focus entry is logged as `text-entry`, with:
+  - keystrokes and suggestions accepted (`KeystrokeTracker`, which counts from each edit);
+  - WPM = (|T|−1)/s·60/5;
+  - KSPC;
+  - the MSD error rate, when a phrase was presented.
+
+**Evidence** (models with textbook constants, not yet measured on people).
+
+| Measure | Result |
+|---|---|
+| KLM, set focus (`klm.md`) | alert 8.50 s → inline field 5.85 s → inline field with a suggestion 5.20 s |
+| KLM, step away | button 2.65 s, hotkey 2.35 s, camera 0 s |
+| Hick–Hyman, Options (`hick.md`) | 2.81 → 2.58 bits; suggestions are capped at 3 (2 bits) |
+| Fitts, measured from the bar's centre (`fitts.csv`, frames from the renders) | Step away 1.6 bits; Options 3.1; the Focus chip 3.5 bits, the hardest target at 28 pt tall. No target is below the 28 pt minimum. |
+
+- 70 unit tests pass: KLM sums, Hick–Hyman bits, Fitts ID, MSD (kitten/sitting = 3), WPM and KSPC, and the suggestion ranking.
+- **Not verified live:** typing into the non-activating panel. This is left for the user to check.
+
+**For the paper.**
+- Human performance modeling: KLM, Hick–Hyman and Fitts computed from the real layout rather than asserted.
+- Text entry: prediction from context the system already has (the screen), measured with the standard metrics.

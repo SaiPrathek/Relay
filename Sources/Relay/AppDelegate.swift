@@ -25,6 +25,7 @@ final class FloatingPanel: NSPanel {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = AppModel()
     private var bar: FloatingPanel!
+    private let focusForm = FocusForm()
     private var monitorPanel: FloatingPanel?
     private var recapPanel: FloatingPanel?
     private var settingsWindow: NSWindow?
@@ -121,7 +122,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         bar.isMovableByWindowBackground = true
         let actions = BarActions(
             chooseWindow: { [weak self] in self?.chooseWindow() },
-            setFocus: { [weak self] in self?.askForFocus() },
+            // The bar is a non-activating panel: make it key so the Focus field gets typing.
+            focusStarted: { [weak self] in self?.bar.makeKey() },
             openDashboards: { [weak self] in self?.openDashboards() },
             openStudy: { [weak self] in self?.showStudy() },
             openHistory: { [weak self] in self?.showHistory() },
@@ -129,7 +131,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             fix: { [weak self] fix in self?.fix(fix) },
             quit: { NSApp.terminate(nil) }
         )
-        let host = NSHostingController(rootView: ControlBarView(model: model, settings: model.settings, actions: actions))
+        let host = NSHostingController(rootView: BarHost(model: model, settings: model.settings, focus: focusForm, actions: actions))
         host.sizingOptions = .preferredContentSize
         bar.contentViewController = host
         let size = host.view.fittingSize
@@ -196,23 +198,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func windowPicked(_ item: NSMenuItem) {
         guard let window = item.representedObject as? SCWindow else { return }
         model.watch(window)
-    }
-
-    private func askForFocus() {
-        let alert = NSAlert()
-        alert.messageText = "What should Relay pay attention to?"
-        alert.informativeText = "Optional. For example “Flight RA 218”, “the Northside match” or “ACME crossing $185”. Leave empty to let Relay decide."
-        let field = NSTextField(string: model.focus)
-        field.frame = NSRect(x: 0, y: 0, width: 300, height: 24)
-        alert.accessoryView = field
-        alert.addButton(withTitle: "Save")
-        alert.addButton(withTitle: "Cancel")
-        NSApp.activate()
-        alert.window.initialFirstResponder = field
-        if alert.runModal() == .alertFirstButtonReturn {
-            model.focus = field.stringValue.trimmingCharacters(in: .whitespaces)
-            model.study.log("focus", model.focus)
-        }
     }
 
     private func openDashboards() {
