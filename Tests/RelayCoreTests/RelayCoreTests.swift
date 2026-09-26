@@ -629,54 +629,118 @@ private func box(_ text: String, _ x: Double, _ y: Double, _ w: Double = 0.05, _
 }
 
 @Suite struct ScreenTextLogTests {
-    func boxes(_ lines: [String]) -> [TextBox] {
-        lines.enumerated().map { TextBox(text: $0.element, rect: CGRect(x: 0, y: Double($0.offset) * 0.05, width: 0.5, height: 0.04)) }
+    /// Lines stacked top to bottom, each as wide as its text.
+    func boxes(_ lines: [String], x: Double = 0) -> [TextBox] {
+        lines.enumerated().map {
+            TextBox(text: $0.element, rect: CGRect(x: x, y: Double($0.offset) * 0.05, width: Double($0.element.count) * 0.012, height: 0.04))
+        }
     }
 
-    @Test func logsLinesThatAppearAndLeave() {
+    func started(_ lines: [String]) -> ScreenTextLog {
         var log = ScreenTextLog()
-        _ = log.ingest(boxes(["PHASE 4/5 Tests: 96/248 passed"]), at: at(0))
+        _ = log.ingest(boxes(lines), at: at(0))
+        log.closeBaseline()
+        return log
+    }
+
+    @Test func logsLinesThatAppearAndLeaveAfterTwoReadings() {
+        var log = started(["PHASE 4/5 Tests: 96/248 passed"])
         let entry = log.ingest(boxes(["PHASE 4/5 Tests: 96/248 passed", "ERROR: TEST FAILED RefundTests"]), at: at(1))
         let announced = entry.map { log.updates(for: $0).count }
         #expect(announced == 1)
         #expect(entry?.added == ["ERROR: TEST FAILED RefundTests"])
         #expect(log.ingest(boxes(["PHASE 4/5 Tests: 96/248 passed", "ERROR: TEST FAILED RefundTests"]), at: at(2)) == nil)
-        let gone = log.ingest(boxes(["Fixing: rounding mode"]), at: at(3))
-        #expect(gone?.removed.count == 2)
+        // Missing once: not yet removed (text recognition sometimes drops a line).
+        #expect(log.ingest(boxes(["Fixing: rounding mode"]), at: at(3))?.removed == [])
+        #expect(log.ingest(boxes(["Fixing: rounding mode"]), at: at(4))?.removed.count == 2)
     }
 
     /// A line shown only briefly still reaches the model and is reported once.
     @Test func briefLinesReachTheModelAndAreReportedOnce() throws {
-        var log = ScreenTextLog()
-        _ = log.ingest(boxes(["Building"]), at: at(0))
-        let first = log.ingest(boxes(["Building", "WARNING: 3 deprecations"]), at: at(1))
-        let warning = try #require(first)
-        #expect(log.updates(for: warning).map(\.importance) == [.important])
-        _ = log.ingest(boxes(["Build succeeded"]), at: at(2))
-        let second = log.ingest(boxes(["Build succeeded", "WARNING: 3 deprecations"]), at: at(3))
-        let again = try #require(second)
-        #expect(log.updates(for: again).isEmpty)
+        var log = started(["Building"])
+        let firstEntry = log.ingest(boxes(["Building", "WARNING: 3 deprecations"]), at: at(1))
+        let first = try #require(firstEntry)
+        #expect(log.updates(for: first).map(\.importance) == [.important])
+        for t in [2.0, 3.0] { _ = log.ingest(boxes(["Build succeeded"]), at: at(t)) }
+        let secondEntry = log.ingest(boxes(["Build succeeded", "WARNING: 3 deprecations"]), at: at(4))
+        let second = try #require(secondEntry)
+        #expect(log.updates(for: second).isEmpty)
         #expect(log.unreadLines().map(\.line) == ["Building", "WARNING: 3 deprecations", "Build succeeded", "WARNING: 3 deprecations"])
         log.markRead(through: at(2))
         #expect(log.unreadLines().map(\.line) == ["WARNING: 3 deprecations"])
     }
 
-    /// From run 4: text already on screen is not news, and a misread timestamp is the same line.
-    @Test func ignoresStartingTextAndMisreadRepeats() {
+    /// Text on screen before the first model reading is the starting state, and a
+    /// misread timestamp is the same line; a different test failing is not.
+    @Test func baselineAndRepeats() {
         var log = ScreenTextLog()
         func announce(_ line: String, _ t: TimeInterval) -> Int {
             guard let entry = log.ingest(boxes([line]), at: at(t)) else { return -1 }
             return log.updates(for: entry).count
         }
         #expect(announce("[15:34:34] TASK COMPLETE", 0) == 0)
-        #expect(announce("[15:48:10] ERROR: TEST FAILED Refund", 1) == 1)
+        #expect(announce("[15:40:00] ERROR: stale output", 1) == 0)
+        log.closeBaseline()
+        #expect(announce("[15:48:10] ERROR: TEST FAILED Refund", 2) == 1)
         #expect(announce("[15:48:101 ERROR: TEST FAILED Refund", 50) == 0)
+        #expect(announce("ERROR: Test 7 failed", 60) == 1)
+        #expect(announce("ERROR: Test 8 failed", 70) == 1)
         #expect(announce("[15:58:10] ERROR: TEST FAILED Refund", 200) == 1)
+    }
+
+    /// From the chat-window runs: a ticking status line is logged but is not news; a
+    /// one-off number change (a gate) still is.
+    @Test func tickingCountersAreNotNews() throws {
+        var log = started(["12s • 74 tokens • Thinking", "Gate B12"])
+        let firstEntry = log.ingest(boxes(["13s • 101 tokens • Thinking", "Gate B12"]), at: at(1))
+        let first = try #require(firstEntry)
+        #expect(first.added == ["13s • 101 tokens • Thinking"])  // first number change: could be news
+        let secondEntry = log.ingest(boxes(["14s • 178 tokens • Thinking", "Gate B12"]), at: at(2))
+        let second = try #require(secondEntry)
+        #expect(second.added.isEmpty && second.ticked == ["14s • 178 tokens • Thinking"])
+        let gateEntry = log.ingest(boxes(["14s • 178 tokens • Thinking", "Gate B18"]), at: at(3))
+        let gate = try #require(gateEntry)
+        #expect(gate.added == ["Gate B18"])
+    }
+
+    @Test func prosIsNotAnAlertButStatusLinesAre() {
+        #expect(ChangeDetector.lineImportance("To get me the error, either open the run and paste the red lines here") == .normal)
+        #expect(ChangeDetector.lineImportance("[15:48:10] ERROR: TEST FAILED RefundTests.testPartialRefundRounding") == .action)
+        #expect(ChangeDetector.lineImportance("Tests: 12 passed, 0 failed") == .normal)
+        #expect(ChangeDetector.lineImportance("Complete the form below") == .normal)
+        #expect(ChangeDetector.lineImportance("DONE - waiting for your review") == .action)
+        #expect(ChangeDetector.lineImportance("Awaiting disapproval") == .normal)
+    }
+
+    /// Replayed from the recorded sessions of 2026-09-26 (research log I-26).
+    @Test func recordedLinesAreRatedAndDeduplicatedAsExpected() {
+        // Chat prose and host chrome that were rated "needs action" before.
+        #expect(ChangeDetector.lineImportance("To get me the error, either:") == .normal)
+        #expect(ChangeDetector.lineImportance("error. My guess is that GitHub's machine has an older Xcode and SDK") == .normal)
+        // The simulated task's events.
+        #expect(ChangeDetector.lineImportance("[15:46:30] WARNING: 3 deprecation war") == .important)
+        #expect(ChangeDetector.lineImportance("[15:49:50] TASK COMPLETE - 37 files c") == .action)
+        #expect(ChangeDetector.lineImportance("CI: All jobs have failed") == .action)
+        // A truncated re-read, and a misread timestamp, are the same event…
+        let failed = ScreenTextLog.announceKey("[15:48:10] ERROR: TEST FAILED Refund")
+        #expect(ScreenTextLog.sameAnnouncement(failed, ScreenTextLog.announceKey("[15:48:10] ERROR: TEST FAILED")))
+        #expect(ScreenTextLog.sameAnnouncement(failed, ScreenTextLog.announceKey("[15:48:101 ERROR: TEST FAILED Refund")))
+        // …but the same message at a different time is a new event.
+        #expect(!ScreenTextLog.sameAnnouncement(ScreenTextLog.announceKey("[15:31:14] WARNING: 3 deprecation war"),
+                                                ScreenTextLog.announceKey("[15:46:30] WARNING: 3 deprecation war")))
+    }
+
+    @Test func wrappedLinesAreJoined() {
+        let full = TextBox(text: "[15:46:30] WARNING: 3 deprecation war", rect: CGRect(x: 0.05, y: 0.10, width: 0.60, height: 0.03))
+        let rest = TextBox(text: "nings in LedgerStore.swift", rect: CGRect(x: 0.05, y: 0.135, width: 0.35, height: 0.03))
+        let other = TextBox(text: "[15:46:55] PHASE 3/5 Build succeeded", rect: CGRect(x: 0.05, y: 0.17, width: 0.50, height: 0.03))
+        let lines = ScreenTextLog.lines([full, rest, other]).map(\.text)
+        #expect(lines == ["[15:46:30] WARNING: 3 deprecation war nings in LedgerStore.swift", "[15:46:55] PHASE 3/5 Build succeeded"])
     }
 
     @Test func keepsImportantLinesWhenThereAreTooMany() {
         var log = ScreenTextLog()
-        _ = log.ingest(boxes((0..<50).map { "tick \($0)" } + ["TEST FAILED x"]), at: at(0))
+        _ = log.ingest(boxes((0..<50).map { "note number \($0)" } + ["TEST FAILED x"]), at: at(0))
         let lines = log.unreadLines(limit: 5).map(\.line)
         #expect(lines.count == 5 && lines.contains("TEST FAILED x"))
     }
@@ -895,5 +959,80 @@ private func box(_ text: String, _ x: Double, _ y: Double, _ w: Double = 0.05, _
         #expect(camera.recapDwell == [3.4])
         #expect(rows[1].timesToNotice.isEmpty)
         #expect(StudyMeasures.csv(rows).split(separator: "\n").count == 3)
+    }
+}
+
+// MARK: - Pipeline hardening (I-26)
+
+@Suite struct PipelineHardeningTests {
+    @Test func textReadsStayOnOneLine() {
+        // Learned "PHASE 3/5 Building" on one line of a terminal; lines above and below are close.
+        let learned = [TextBox(text: "PHASE 3/5 Building", rect: CGRect(x: 0.10, y: 0.500, width: 0.30, height: 0.03))]
+        let layout = Layout.learn(fields: [StatusField(label: "Phase", value: "PHASE 3/5 Building")], text: learned)
+        #expect(layout.slots.count == 1)
+        let later = [
+            TextBox(text: "WARNING: 3 deprecation war", rect: CGRect(x: 0.10, y: 0.478, width: 0.30, height: 0.03)),
+            TextBox(text: "PHASE 4/5 Running tests", rect: CGRect(x: 0.10, y: 0.500, width: 0.32, height: 0.03)),
+            TextBox(text: "PHASE 2/5 done", rect: CGRect(x: 0.10, y: 0.522, width: 0.20, height: 0.03)),
+        ]
+        #expect(layout.read(later)["phase"] == "PHASE 4/5 Running tests")
+    }
+
+    @Test func aSlotWhosePrefixMovedFailsInsteadOfMisreading() {
+        let learned = [TextBox(text: "Your alert: armed", rect: CGRect(x: 0.1, y: 0.2, width: 0.3, height: 0.03))]
+        let layout = Layout.learn(fields: [StatusField(label: "Alert", value: "armed")], text: learned)
+        let scrolled = [TextBox(text: "Market closed early today", rect: CGRect(x: 0.1, y: 0.2, width: 0.3, height: 0.03))]
+        #expect(layout.read(scrolled)["alert"] == .some(nil))
+        let changed = [TextBox(text: "Your alert: TRIGGERED", rect: CGRect(x: 0.1, y: 0.2, width: 0.25, height: 0.03))]
+        #expect(layout.read(changed)["alert"] == "TRIGGERED")
+    }
+
+    @Test func removedAndRenamedFields() {
+        func snap(_ f: [(String, String)]) -> Snapshot { Snapshot(headline: "h", fields: f.map { StatusField(label: $0.0, value: $0.1) }, at: at(0)) }
+        let cleared = ChangeDetector.updates(previous: snap([("Gate", "B18"), ("Alert", "Gate change")]),
+                                             current: snap([("Gate", "B18")]), described: [], at: at(1))
+        #expect(cleared.first?.title == "Alert: Gate change → cleared")
+        let renamed = ChangeDetector.updates(previous: snap([("Status", "Delayed")]), current: snap([("State", "Delayed")]),
+                                             described: [], at: at(1))
+        #expect(renamed.isEmpty)
+        // A digit change is news on its own: a gate, a score.
+        let gate = ChangeDetector.updates(previous: snap([("Gate", "B12")]), current: snap([("Gate", "B18")]), described: [], at: at(1))
+        #expect(gate.first?.importance == .important)
+    }
+
+    @Test func fieldsThatChangeAllTheTimeStopRaisingAlerts() {
+        var s = SnapshotStore(requiredReads: 1)
+        _ = s.commitModel(Snapshot(headline: "h", fields: [StatusField(label: "Status", value: "Thinking")], at: at(0)))
+        var levels: [Importance] = []
+        for (i, v) in ["Running tools", "Thinking", "Running tools", "Waiting for Claude"].enumerated() {
+            let r = s.ingestText(["status": v], at: at(Double(i + 1) * 5))
+            levels += r.commit?.updates.map(\.importance) ?? []
+        }
+        #expect(levels.prefix(2).allSatisfy { $0 == .important })
+        #expect(levels.suffix(2).allSatisfy { $0 == .normal })
+        #expect(s.isVolatile("Status"))
+    }
+
+    @Test func modelParaphraseOfAVisibleValueKeepsTheScreenText() {
+        var s = SnapshotStore()
+        _ = s.commitModel(Snapshot(headline: "h", fields: [StatusField(label: "Job", value: "Failed in 52s")], at: at(0)))
+        let c = s.commitModel(Snapshot(headline: "h", fields: [StatusField(label: "Job", value: "Failed in 52 seconds")], at: at(10)),
+                              onScreen: ["CI / build-and-test Failed in 52s"])
+        #expect(c.current.value(for: "Job") == "Failed in 52s")
+        #expect(c.updates.isEmpty)
+    }
+
+    @Test func cellsDoNotSpillPastABoundary() {
+        // A rect ending exactly on a cell boundary covers only its own cells.
+        let r = CGRect(x: 0, y: 0, width: 1.0 / 32, height: 1.0 / 20)
+        #expect(FrameTrigger.coverage([r]) * Double(32 * 20) == 1)
+    }
+
+    @Test func gateSeesASmallColourChange() {
+        var g = ChangeGate(refreshInterval: 120)
+        var thumb = [UInt8](repeating: 128, count: 48 * 32)
+        g.markSent(thumb, now: at(0))
+        thumb[100] = 180  // one status dot
+        #expect(g.shouldSend(thumb, now: at(5)))
     }
 }

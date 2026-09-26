@@ -1,3 +1,4 @@
+import RelayCore
 import AppKit
 import ScreenCaptureKit
 
@@ -86,9 +87,11 @@ extension CGImage {
         return pixels
     }
 
-    /// JPEG with the long side limited to 1568 px, which keeps text legible to Claude.
-    func jpegForVision() -> Data? {
-        let maxSide: CGFloat = 1568
+    /// JPEG for the vision model: the long side is limited to 1568 px for Claude, which
+    /// keeps small text legible, and 1024 px for the local model, whose reading time
+    /// grows with the number of image tokens.
+    func jpegForVision(backend: ReadingBackend = .claude) -> Data? {
+        let maxSide: CGFloat = backend == .local ? 1024 : 1568
         let scale = min(1, maxSide / CGFloat(max(width, height)))
         let w = Int(CGFloat(width) * scale), h = Int(CGFloat(height) * scale)
         guard let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,

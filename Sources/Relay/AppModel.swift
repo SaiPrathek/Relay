@@ -80,6 +80,16 @@ final class AppModel: ObservableObject {
     private let lineQueue = DispatchQueue(label: "edu.cse518.relay.lines", qos: .userInitiated)
     private var linesPending = 0
     private var linesSkipped = 0
+    /// Bumped whenever a session starts or ends. Work started for an older session
+    /// (a model reading, a text read, a queued frame) is dropped when it finishes.
+    private var generation = 0
+    private var modelTask: Task<Void, Never>?
+    /// The page changed a lot, so field positions are unreliable until the model re-learns them.
+    private var layoutStale = false
+    /// Consecutive failed text reads per field; a field that keeps failing is dropped.
+    private var slotFailures: [String: Int] = [:]
+    private var goodFrames = 0
+    private var apiKey: String?
 
     var isRecording: Bool { target != nil }
     var monitoring: Bool { attention.monitoring }
@@ -100,6 +110,7 @@ final class AppModel: ObservableObject {
     /// Starts recording a window. A session already recording is saved first.
     func watch(_ window: SCWindow) {
         if isRecording { stop() }
+        generation += 1
         target = WatchTarget(window)
         let now = Date()
         timeline.reset()
@@ -108,6 +119,10 @@ final class AppModel: ObservableObject {
         textLog.reset()
         linesSkipped = 0
         layout = Layout()
+        layoutStale = false
+        slotFailures = [:]
+        screenLines = []
+        apiKey = settings.apiKey()
         fieldsLocated = 0
         trigger = FrameTrigger(config: settings.triggerConfig)
         gate.reset()
@@ -142,6 +157,9 @@ final class AppModel: ObservableObject {
     @discardableResult
     private func endSession() -> SessionInfo? {
         guard target != nil else { return nil }
+        generation += 1
+        modelTask?.cancel()
+        modelTask = nil
         if monitoring { onMonitoringChanged?(false) }
         camera.stop()
         cameraFacing = nil
@@ -174,17 +192,24 @@ final class AppModel: ObservableObject {
 
     private func startStream(_ window: SCWindow) {
         let stream = WindowStream()
-        stream.onFrame = { [weak self] frame in
-            Task { @MainActor in self?.received(frame) }
+        // Frames and errors from a stream that has since been replaced are ignored.
+        stream.onFrame = { [weak self, weak stream] frame in
+            Task { @MainActor in
+                guard let self, let stream, self.stream === stream else { return }
+                self.received(frame)
+            }
         }
-        stream.onStop = { [weak self] error in
-            Task { @MainActor in self?.streamStopped(error) }
+        stream.onStop = { [weak self, weak stream] error in
+            Task { @MainActor in
+                guard let self, let stream, self.stream === stream else { return }
+                self.streamStopped(error)
+            }
         }
         self.stream = stream
+        goodFrames = 0
         Task {
             do {
                 try await stream.start(window: window, fps: settings.sampleRate)
-                streamRestarts = 0
             } catch {
                 guard self.stream === stream else { return }
                 streamStopped(error)
@@ -202,6 +227,9 @@ final class AppModel: ObservableObject {
     private func received(_ frame: WindowStream.Frame) {
         guard target != nil else { return }
         latest = frame
+        // A stream counts as recovered only once it keeps delivering frames.
+        goodFrames += 1
+        if goodFrames == 10 { streamRestarts = 0 }
         if lastScreenChangeAt.map({ frame.at.timeIntervalSince($0) >= 1 }) ?? true { lastScreenChangeAt = frame.at }
         framesChanged += 1
         framesSinceSwitch += 1
@@ -228,9 +256,10 @@ final class AppModel: ObservableObject {
             return
         }
         streamRestarts += 1
+        let failed = stream
         Task {
             try? await Task.sleep(for: .seconds(Double(streamRestarts)))
-            guard self.target?.windowID == target.windowID,
+            guard self.stream === failed, self.target?.windowID == target.windowID,
                   let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false),
                   let window = content.windows.first(where: { $0.windowID == target.windowID }) else { return }
             stream?.stop()
@@ -250,7 +279,8 @@ final class AppModel: ObservableObject {
                 onTargetFrameChanged?()
             }
             if trigger.config != settings.triggerConfig { trigger.config = settings.triggerConfig }
-            store.requiredReads = max(1, settings.requiredReads)
+            let reads = max(1, settings.requiredReads)
+            if store.requiredReads != reads { store.requiredReads = reads }
         }
         let read = trigger.poll(now: now)
         if read?.text == true || (confirmAt.map { now >= $0 } ?? false) {
@@ -260,14 +290,16 @@ final class AppModel: ObservableObject {
         if trigger.settled != loggedSettles {
             loggedSettles = trigger.settled
             if let reason = trigger.lastSettleReason, reason == .layout {
+                // Scrolled or navigated: the slots may now sit over different lines.
+                layoutStale = true
                 Diagnostics.log("trigger \(reason.rawValue): \(trigger.lastSettle)")
             }
         }
         if let reason = read?.model, !reading, latest != nil {
             // Claimed here, so the next tick cannot start a second reading.
-            trigger.modelStarted(now: now)
+            let previous = trigger.modelStarted(now: now)
             reading = true
-            Task { await readModel(reason) }
+            modelTask = Task { await readModel(reason, previousModelAt: previous) }
         }
     }
 
@@ -280,26 +312,26 @@ final class AppModel: ObservableObject {
         }
         linesPending += 1
         // Frames waiting in the queue would hold the stream's few buffers, so copy them.
-        let copy = linesPending > 2 ? frame.image() : nil
-        let windowID = target?.windowID
+        let queued = linesPending > 2 ? frame.copied() : frame
+        let gen = generation
         lineQueue.async { [weak self] in
-            let boxes = (copy ?? frame.image()).flatMap { try? TextReader.read($0) }
+            let boxes = queued.map { try? TextReader.read($0.buffer) } ?? nil
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { self?.linesRead(boxes, at: frame.at, windowID: windowID) }
+                MainActor.assumeIsolated { self?.linesRead(boxes, at: frame.at, generation: gen) }
             }
         }
     }
 
-    private func linesRead(_ boxes: [TextBox]?, at date: Date, windowID: CGWindowID?) {
+    private func linesRead(_ boxes: [TextBox]?, at date: Date, generation gen: Int) {
         linesPending -= 1
-        guard let boxes, target != nil, target?.windowID == windowID else { return }
+        guard let boxes, target != nil, gen == generation else { return }
         let skipped = linesSkipped
         linesSkipped = 0
         if skipped > 0 { Diagnostics.log("text log: \(skipped) frames skipped because the queue was full") }
         guard let entry = textLog.ingest(boxes, at: date, skipped: skipped) else { return }
         if date.timeIntervalSince(screenLinesAt) >= 1 {
             screenLinesAt = date
-            screenLines = Array(textLog.visible.values).sorted()
+            screenLines = textLog.visibleText.sorted()
         }
         sessions.record(entry)
         let updates = textLog.updates(for: entry)
@@ -309,35 +341,42 @@ final class AppModel: ObservableObject {
             study.log("update-detected", "\(update.importance.rawValue): \(update.title) [line]")
         }
         // The model reads everything that appeared; urgent lines are read at once.
-        if !entry.added.isEmpty { trigger.requestModel(updates.isEmpty ? .content : .check) }
+        // Ticking counters are logged but do not wake it.
+        if !entry.added.isEmpty, !entry.isBaseline { trigger.requestModel(updates.isEmpty ? .content : .check) }
     }
 
     /// Re-reads the known fields with on-device text recognition.
     private func readText() async {
-        guard !layout.isEmpty, let frame = latest, !textBusy else { return }
+        guard !layout.isEmpty, !layoutStale, let frame = latest, !textBusy else { return }
         textBusy = true
+        let gen = generation
         let started = Date()
         let boxes = await Task.detached(priority: .userInitiated) { () -> [TextBox]? in
-            guard let image = frame.image() else { return nil }
-            return try? TextReader.read(image)
+            try? TextReader.read(frame.buffer)
         }.value
         textBusy = false
-        guard target != nil else { return }
+        guard target != nil, gen == generation, !layoutStale else { return }
         lastTextDuration = Date().timeIntervalSince(started)
+        // A newer model reading has already been committed; this frame is older news.
+        if let current = store.current, current.source == .model, frame.at < current.at { return }
         if let boxes {
-            let result = store.ingestText(layout.read(boxes), at: frame.at)
-            if result.failed.isEmpty {
-                textFailures = 0
-            } else {
-                textFailures += 1
-                // A field that repeatedly cannot be read has probably moved.
-                if textFailures >= 3 {
-                    trigger.requestModel(.check)
-                    textFailures = 0
-                }
+            let values = layout.read(boxes)
+            let result = store.ingestText(values, at: frame.at)
+            for (key, value) in values {
+                slotFailures[key] = value == nil ? (slotFailures[key] ?? 0) + 1 : 0
             }
-            // Read again shortly; the change counts only if the next read agrees.
-            if result.pending { confirmAt = Date().addingTimeInterval(0.25) }
+            // A field that keeps failing has moved: stop re-reading it, and ask the model once.
+            let lost = slotFailures.filter { $0.value >= 3 }.map(\.key)
+            if !lost.isEmpty {
+                for key in lost { layout.remove(key); slotFailures[key] = nil }
+                fieldsLocated = layout.slots.count
+                trigger.setRegions(layout.regions)
+                trigger.requestModel(.check)
+            }
+            textFailures = result.failed.isEmpty ? 0 : textFailures + 1
+            // Read again once at least one more frame could have arrived. The stream only
+            // delivers changed frames, so if none came the screen was still: stable.
+            if result.pending { confirmAt = Date().addingTimeInterval(max(0.25, 1.2 / max(settings.sampleRate, 0.1))) }
             if let commit = result.commit {
                 publish(commit)
                 // The model confirms important changes at once. Routine ones (a price
@@ -355,21 +394,32 @@ final class AppModel: ObservableObject {
     }
 
     /// Reads the whole window with the vision model and re-learns where the fields are.
-    private func readModel(_ reason: FrameTrigger.ModelReason) async {
-        defer { reading = false }
+    private func readModel(_ reason: FrameTrigger.ModelReason, previousModelAt: Date?) async {
+        let gen = generation
+        // Only this session's reading may clear the flag; a stopped session's late
+        // reading must not let a second one start alongside the new session's.
+        defer { if gen == generation { reading = false } }
         guard let frame = latest, let target else { return }
-        let apiKey = settings.apiKey()
+        if apiKey == nil { apiKey = settings.apiKey() }
         if settings.backend == .claude, apiKey == nil {
             problem = Problem(message: "Add your Anthropic API key in Settings, or switch reading to this Mac.", fix: .settings)
             return
         }
-        guard let image = frame.image() else { return }
-        let thumbnail = image.thumbnail()
-        // Heartbeats and background changes are skipped when the window looks the same.
-        // Unless text appeared that the model has not seen yet, which may already be gone.
+        let at = frame.at
+        let backend = settings.backend
+        // Image work happens off the main thread, and the frame's buffer is released early.
+        guard let prepared = await Task.detached(priority: .userInitiated, operation: { () -> (CGImage, [UInt8], Data)? in
+            guard let image = frame.image(), let jpeg = image.jpegForVision(backend: backend) else { return nil }
+            return (image, image.thumbnail(), jpeg)
+        }).value, gen == generation else { return }
+        let (image, thumbnail, jpeg) = prepared
+        // Heartbeats and background changes are skipped when the window looks the same,
+        // unless text appeared that the model has not seen yet (it may already be gone).
         let recent = textLog.unreadLines()
-        if reason == .heartbeat || reason == .content, recent.isEmpty, !gate.shouldSend(thumbnail, now: frame.at) { return }
-        guard let jpeg = image.jpegForVision() else { return }
+        if reason == .heartbeat || reason == .content, recent.isEmpty, !gate.shouldSend(thumbnail, now: at) {
+            trigger.modelSkipped(previous: previousModelAt)
+            return
+        }
         let started = Date()
         let changedFrames = framesChanged
         framesChanged = 0
@@ -377,15 +427,24 @@ final class AppModel: ObservableObject {
         do {
             let observation = try await ScreenReader.observe(
                 jpeg: jpeg, windowTitle: target.displayName, focus: focus, previous: store.current,
-                recent: ScreenReading.recentLines(recent), backend: settings.backend, model: settings.activeModel, apiKey: apiKey)
+                recent: ScreenReading.recentLines(recent), backend: backend, model: settings.activeModel, apiKey: apiKey)
             let text = await located ?? []
-            guard self.target?.windowID == target.windowID else { return }
-            gate.markSent(thumbnail, now: frame.at)
+            guard gen == generation, !Task.isCancelled else { return }
+            gate.markSent(thumbnail, now: at)
             if let last = recent.last { textLog.markRead(through: last.at) }
-            let commit = store.commitModel(observation.snapshot(at: frame.at), described: observation.changes)
+            let first = store.current == nil
+            var commit = store.commitModel(observation.snapshot(at: at), described: observation.changes,
+                                           onScreen: ScreenTextLog.lines(text).map(\.text))
+            if first {
+                // The first reading describes what was already there; it is not news.
+                commit.updates = commit.updates.map { var u = $0; u.importance = .normal; return u }
+                textLog.closeBaseline()
+            }
             publish(commit)
             // Locate the fields as they appeared in this frame, for fast text reads.
-            layout = Layout.learn(fields: observation.fields, text: text)
+            layout = Layout.learn(fields: commit.current.fields, text: text, previous: layout)
+            layoutStale = false
+            slotFailures = [:]
             fieldsLocated = layout.slots.count
             trigger.setRegions(layout.regions)
             textFailures = 0
@@ -395,13 +454,14 @@ final class AppModel: ObservableObject {
             if problem?.fix != .cameraPermission, problem?.fix != .chooseWindow { problem = nil }
         } catch {
             _ = await located
-            var needsSettings = false
+            guard gen == generation, !Task.isCancelled else { return }
+            var fix: Problem.Fix?
             switch error as? ScreenReadingError {
-            case let .http(status, _)?: needsSettings = status == 401
-            case .localModelMissing?: needsSettings = true
+            case let .http(status, _)?: fix = status == 401 ? .settings : nil
+            case .localModelMissing?, .localUnavailable?: fix = .settings
             default: break
             }
-            problem = Problem(message: error.localizedDescription, fix: needsSettings ? .settings : nil)
+            problem = Problem(message: error.localizedDescription, fix: fix)
         }
     }
 
@@ -454,7 +514,10 @@ final class AppModel: ObservableObject {
 
     private func startCamera() {
         Task {
-            guard await CameraPresence.requestAccess() else {
+            let granted = await CameraPresence.requestAccess()
+            // The user may have stopped or switched to Manual while the prompt was open.
+            guard isRecording, attention.mode == .camera else { return }
+            guard granted else {
                 problem = Problem(message: "Camera access is off. Allow Relay in Privacy & Security, or use Manual.",
                                   fix: .cameraPermission)
                 attention.setMode(.manual)

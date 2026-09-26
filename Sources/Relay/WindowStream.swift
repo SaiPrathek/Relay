@@ -1,6 +1,7 @@
 import Accelerate
 import CoreImage
 import CoreMedia
+import RelayCore
 import ScreenCaptureKit
 
 /// Streams one window with ScreenCaptureKit. macOS reports which parts of each frame
@@ -19,6 +20,29 @@ final class WindowStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
             WindowStream.imageContext.createCGImage(CIImage(cvPixelBuffer: buffer),
                                                     from: CGRect(x: 0, y: 0, width: CVPixelBufferGetWidth(buffer),
                                                                  height: CVPixelBufferGetHeight(buffer)))
+        }
+
+        /// Share of the frame that changed (0–1).
+        var coverage: Double { FrameTrigger.coverage(dirty) }
+
+        /// The same frame on a buffer of its own, so a queued frame does not hold one of
+        /// the stream's few buffers (the stream stops delivering when they run out).
+        func copied() -> Frame? {
+            CVPixelBufferLockBaseAddress(buffer, .readOnly)
+            defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+            let width = CVPixelBufferGetWidth(buffer), height = CVPixelBufferGetHeight(buffer)
+            var copy: CVPixelBuffer?
+            guard CVPixelBufferCreate(nil, width, height, CVPixelBufferGetPixelFormatType(buffer),
+                                      [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &copy) == kCVReturnSuccess,
+                  let copy, let source = CVPixelBufferGetBaseAddress(buffer) else { return nil }
+            CVPixelBufferLockBaseAddress(copy, [])
+            defer { CVPixelBufferUnlockBaseAddress(copy, []) }
+            guard let target = CVPixelBufferGetBaseAddress(copy) else { return nil }
+            let sourceRow = CVPixelBufferGetBytesPerRow(buffer), targetRow = CVPixelBufferGetBytesPerRow(copy)
+            for y in 0..<height {
+                memcpy(target + y * targetRow, source + y * sourceRow, min(sourceRow, targetRow))
+            }
+            return Frame(buffer: copy, dirty: dirty, resized: resized, at: at)
         }
     }
 
@@ -39,8 +63,10 @@ final class WindowStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         let stream = SCStream(filter: SCContentFilter(desktopIndependentWindow: window),
                               configuration: Self.configuration(size: window.frame.size, fps: fps), delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
-        try await stream.startCapture()
+        // Assigned before starting, so a stop() during the start is not lost.
         self.stream = stream
+        try await stream.startCapture()
+        if self.stream !== stream { try? await stream.stopCapture() }
     }
 
     func update(size: CGSize, fps: Double) {
@@ -62,7 +88,8 @@ final class WindowStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         config.width = max(2, Int(size.width * scale))
         config.height = max(2, Int(size.height * scale))
         config.minimumFrameInterval = CMTime(seconds: 1 / max(fps, 0.1), preferredTimescale: 600)
-        config.queueDepth = 5
+        // Frames held by readers must not starve the stream (it stops delivering at the limit).
+        config.queueDepth = 8
         config.pixelFormat = kCVPixelFormatType_32BGRA
         config.showsCursor = false
         config.ignoreShadowsSingleWindow = true
@@ -91,8 +118,10 @@ final class WindowStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         } else {
             dirty = [CGRect(x: 0, y: 0, width: 1, height: 1)]
         }
-        previousGrid = grid
+        // Compared with the last frame that counted as a change, so a slow fade or drift
+        // still adds up to a change instead of staying below the threshold forever.
         guard !dirty.isEmpty else { return }
+        previousGrid = grid
         let resized = content.map { c in lastContentSize.map { abs($0.width - c.width) > 1 || abs($0.height - c.height) > 1 } ?? false } ?? false
         if let content { lastContentSize = content.size }
         loggedFrames += 1
@@ -104,8 +133,9 @@ final class WindowStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         onFrame?(Frame(buffer: buffer, dirty: dirty, resized: resized, at: Date()))
     }
 
-    /// Brightness of the frame on a small grid, resampled with proper filtering so a
-    /// single changed character still changes its cell.
+    /// The frame on a small colour grid (three channels per cell), resampled with proper
+    /// filtering so a single changed character still changes its cell, and a status dot
+    /// turning from red to green (similar brightness) still counts.
     static func grid(_ buffer: CVPixelBuffer) -> [UInt8]? {
         CVPixelBufferLockBaseAddress(buffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
@@ -120,9 +150,13 @@ final class WindowStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
             return vImageScale_ARGB8888(&source, &target, nil, vImage_Flags(kvImageHighQualityResampling))
         }
         guard error == kvImageNoError else { return nil }
-        return (0..<gridWidth * gridHeight).map { i in
-            UInt8((Int(scaled[i * 4]) + Int(scaled[i * 4 + 1]) + Int(scaled[i * 4 + 2])) / 3)
+        var channels = [UInt8](repeating: 0, count: gridWidth * gridHeight * 3)
+        for i in 0..<gridWidth * gridHeight {
+            channels[i * 3] = scaled[i * 4]
+            channels[i * 3 + 1] = scaled[i * 4 + 1]
+            channels[i * 3 + 2] = scaled[i * 4 + 2]
         }
+        return channels
     }
 
     /// Changed cells, merged into runs along each row, normalised to the frame.
@@ -132,7 +166,10 @@ final class WindowStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         for y in 0..<gridHeight {
             var start: Int?
             for x in 0...gridWidth {
-                let changed = x < gridWidth && abs(Int(a[y * gridWidth + x]) - Int(b[y * gridWidth + x])) >= threshold
+                let i = (y * gridWidth + x) * 3
+                // The largest difference in any one channel.
+                let changed = x < gridWidth && max(abs(Int(a[i]) - Int(b[i])), abs(Int(a[i + 1]) - Int(b[i + 1])),
+                                                   abs(Int(a[i + 2]) - Int(b[i + 2]))) >= threshold
                 if changed, start == nil { start = x }
                 if !changed, let s = start {
                     rects.append(CGRect(x: CGFloat(s) * cw, y: CGFloat(y) * ch, width: CGFloat(x - s) * cw, height: ch))

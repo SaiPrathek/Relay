@@ -554,3 +554,34 @@ The user also wanted changes to be saved and exported.
 - The onboarding sheet suggested by the walkthrough has not been built.
 
 **For the paper.** The evaluation section: method, instruments and analysis plan, ready before data collection.
+
+## I-26 · Audit and pipeline hardening (2026-09-26)
+
+**Why.** Before the study, three independent audits read the whole codebase: the reading pipeline, the app and UI, and fidelity to the abstract. Together they found about 110 issues, and several were confirmed in the recorded sessions. This entry covers the pipeline (Phase A of the hardening plan).
+
+**Bugs found and fixed.**
+
+| Problem | Evidence | Fix |
+|---|---|---|
+| Text reads joined several lines into one value | Diagnostics: `phase: … → [15:46:30] WARNING … [15:45:40] PHASE 2/5 done …` | Words join only when on the same line as the seed; line grouping compares each box with the line's first box, not the growing extent |
+| After a scroll, slots read the wrong line (a flip-flop) | A text commit of a chat sentence 2 s after a 41% page change | On a page-level change the layout is stale and text reads stop until the model re-learns it; a slot's prefix acts as an anchor; implausible length jumps are rejected; relearning prefers the previous position, or the lowest match in a log |
+| A reading from a stopped session could land in the next one, and the model could run twice | Code: `reading = false` in `endSession`; the only guard was the window id | A generation counter checked after every `await`; the model task is cancelled on stop; only the task that owns the flag clears it; frames from a replaced stream are ignored |
+| A small change that isn't text (a status dot) was never read | Mean thumbnail difference below 1.5; brightness-only grid; infinite refresh | Change grid uses the largest difference in any one colour channel; the grid is kept until a change so slow drift adds up; the gate also passes on any one pixel changing by 24 or more; a skipped reading gives back its rate-limit slot |
+| Ticking counters and host-app chrome flooded the log and the model | Every second, `1m 36s • 3.3k tokens • …` added and removed; a model read every 30 s all session | A line that changes only in its numbers where the same spot changed that way within 30 s is logged as a tick: no news, no model wake-up. A single number change (gate B12 → B18, a score) is still news |
+| Prose and chrome rated "needs action" | 5 lines of a chat reply were rated action | Urgent words count only in status-like lines: opening keyword with a colon, a timestamped log line, or a short line where the word is capitalised, opens it or ends the clause. "0 failed" counts as routine |
+| Different failures merged, and the same one re-announced | Letters-only matching; the same line re-read 124 s later was announced again | Matching keeps digits; timestamped lines are one event for the whole session, with timestamps compared as clock times; truncated re-reads count as the same line |
+| Stale text at start announced | Run 4 (I-20) | Everything before the first model reading is the baseline, and the first reading's updates are routine |
+| A field changing constantly raised an important update each time | "Loaded tools" 11 times in 12 s | A field that changed 3 or more times in 60 s is volatile: shown live, capped at routine unless its value calls for action, and no model check |
+| A model paraphrase undid a value read from the screen | `alert: WARNING… → [15:46:30] WARNING…` | A model value stays equal to the previous one when it only rephrases a value still visible in the same frame, or differs only by a timestamp |
+| Other | — | Removed fields and renamed fields; a field failing 3 times is dropped (no repeated model wake-ups); confirmation waits for a frame interval; text results older than the last model commit are dropped; settle is at least 1.5 frames; queued frames are copied and OCR reads buffers directly; stream queue depth 8; stream restart guards; camera re-checked after the permission prompt; image work off the main thread; 1024 px images for the local model; thread-safe diagnostics |
+
+**Evidence.**
+- 85 unit tests pass (11 new), including a regression test built from the recorded lines.
+- `relay-read --replay` re-rates every line a session recorded, as the pipeline now would.
+  - **Simulated coding task** (session 15:43, 430 lines): the warning, the failure and the completion are each announced once, at +0 s. Before, the failure was announced 3 times and the completion twice.
+  - **Chat window session** (16:43, 327 lines): 4 announcements, all real failures on the page ("CI: All jobs have failed", "Failed in 52 seconds", 2 tool failures). Before there were 6, including 2 lines of chat prose.
+- **Not verified live:** these runs replay recorded text only; line positions, ticks and layout staleness have not been measured on the screen.
+
+**For the paper.**
+- Evaluate the pipeline's precision as well as its recall: "never miss a change" is only useful if the changes surfaced are the ones that matter.
+- A change's importance depends on how often that spot changes, not only on what the change is. A digit change is news once and noise when it repeats.

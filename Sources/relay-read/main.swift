@@ -20,6 +20,33 @@ let focus = option("--focus") ?? ""
 let maxSide = CGFloat(Double(option("--max") ?? "1568") ?? 1568)
 let useOCR = args.contains("--ocr")
 args.removeAll { $0 == "--ocr" }
+
+// --replay screen-text.jsonl: rates every line a session's text log recorded, as the
+// live pipeline would now, and prints the ones that would be announced.
+if let replay = option("--replay") {
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .iso8601
+    let lines = ((try? String(contentsOfFile: replay, encoding: .utf8)) ?? "").split(separator: "\n")
+    var announced: [(String, Date)] = []
+    var counts: [Importance: Int] = [:]
+    let format = DateFormatter()
+    format.dateFormat = "HH:mm:ss"
+    for line in lines {
+        guard let entry = try? decoder.decode(ScreenTextLog.Entry.self, from: Data(line.utf8)), !entry.isBaseline else { continue }
+        announced.removeAll { !$0.0.hasPrefix("@") && entry.at.timeIntervalSince($0.1) > ScreenTextLog.repeatAfter }
+        for text in entry.added {
+            let level = ChangeDetector.lineImportance(text)
+            counts[level, default: 0] += 1
+            guard level != .normal else { continue }
+            let key = ScreenTextLog.announceKey(text)
+            if announced.contains(where: { ScreenTextLog.sameAnnouncement($0.0, key) }) { continue }
+            announced.append((key, entry.at))
+            print("\(format.string(from: entry.at))  \(level.rawValue.padding(toLength: 9, withPad: " ", startingAt: 0))  \(text)")
+        }
+    }
+    print("lines added: \(counts.values.reduce(0, +)); rated important \(counts[.important] ?? 0), action \(counts[.action] ?? 0)")
+    exit(0)
+}
 guard !args.isEmpty else {
     print("usage: relay-read [--model NAME] [--focus TEXT] image…")
     exit(2)

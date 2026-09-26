@@ -97,7 +97,9 @@ final class Settings: ObservableObject {
 
     var triggerConfig: FrameTrigger.Config {
         var c = FrameTrigger.Config()
-        c.settle = settle
+        // At least one and a half frame intervals: at 2 frames a second a 0.4 s settle
+        // would end before the next frame could show whether the page is still drawing.
+        c.settle = max(settle, 1.5 / max(sampleRate, 0.1))
         c.modelInterval = modelInterval
         c.heartbeat = heartbeat
         return c
