@@ -21,6 +21,9 @@ public struct RecapCard: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Welcome back").font(.system(size: 20, weight: .semibold)).accessibilityAddTraits(.isHeader)
                 Text(state.summary).font(.system(size: 12)).foregroundStyle(.secondary)
+                if let reason = state.reason {
+                    Label(reason, systemImage: "camera").font(.system(size: 11)).foregroundStyle(.secondary)
+                }
             }
             if state.during.isEmpty {
                 Label("Nothing changed while you were away.", systemImage: "checkmark.circle")

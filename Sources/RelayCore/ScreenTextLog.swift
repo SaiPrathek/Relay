@@ -175,6 +175,16 @@ public struct ScreenTextLog: Sendable {
                             importance: lead.level)]
     }
 
+    /// Registers a line reported some other way (a model's event). Returns false when it
+    /// was already reported, so the same failure is not announced twice.
+    public mutating func announce(_ line: String, at date: Date) -> Bool {
+        let key = Self.announceKey(line)
+        announced.removeAll { !$0.key.hasPrefix("@") && date.timeIntervalSince($0.at) > Self.repeatAfter }
+        guard !announced.contains(where: { Self.sameAnnouncement($0.key, key) }) else { return false }
+        announced.append((key, date))
+        return true
+    }
+
     /// Lines that appeared since the previous model reading, oldest first, for the
     /// model's prompt. Important lines are kept first when there are more than `limit`.
     public func unreadLines(limit: Int = 40) -> [(at: Date, line: String)] {

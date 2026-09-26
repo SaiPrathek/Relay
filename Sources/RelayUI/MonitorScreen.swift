@@ -10,12 +10,15 @@ public struct MonitorScreen: View {
     let state: MonitorState
     let onReturn: () -> Void
     let onBookmark: (UUID) -> Void
+    let onStillHere: () -> Void
     @Environment(\.textScale) private var scale
 
-    public init(state: MonitorState, onReturn: @escaping () -> Void, onBookmark: @escaping (UUID) -> Void) {
+    public init(state: MonitorState, onReturn: @escaping () -> Void, onBookmark: @escaping (UUID) -> Void,
+                onStillHere: @escaping () -> Void = {}) {
         self.state = state
         self.onReturn = onReturn
         self.onBookmark = onBookmark
+        self.onStillHere = onStillHere
     }
 
     public var body: some View {
@@ -38,9 +41,22 @@ public struct MonitorScreen: View {
     }
 
     private var header: some View {
-        HStack {
-            Label("Relay · \(state.appName)", systemImage: "eye")
-                .font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Label("Relay · \(state.appName)", systemImage: "eye")
+                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+                if let reason = state.reason {
+                    HStack(spacing: 8) {
+                        Text(reason).font(.system(size: 12)).foregroundStyle(.secondary)
+                        if state.canUndo {
+                            Button("I'm still here", action: onStillHere)
+                                .buttonStyle(SecondaryButtonStyle())
+                                .accessibilityHint("Switches back and pauses the camera")
+                                .relayTarget("stillHere")
+                        }
+                    }
+                }
+            }
             Spacer()
             Button(action: onReturn) {
                 HStack(spacing: 8) {

@@ -49,8 +49,10 @@ public struct ChangeItem: Identifiable, Equatable, Sendable {
     public var importance: Importance
     public var time: String
     public var bookmarked: Bool
-    /// Arrived within the last few seconds; the view highlights it.
+    /// Not yet seen: arrived since the user stepped away (or in the last few seconds).
     public var isNew: Bool
+    /// Recovered from the thirty seconds before tracking started.
+    public var recovered: Bool
 
     public init(_ update: RelayUpdate, time: String, bookmarked: Bool, isNew: Bool = false) {
         id = update.id
@@ -60,10 +62,12 @@ public struct ChangeItem: Identifiable, Equatable, Sendable {
         self.time = time
         self.bookmarked = bookmarked
         self.isNew = isNew
+        recovered = update.beforeTracking == true
     }
 
     /// What a screen reader says for the row.
     public var spoken: String {
-        [importance.label, title, detail, time].filter { !$0.isEmpty }.joined(separator: ", ")
+        [importance.label, title, detail, time, recovered ? "before tracking started" : "", bookmarked ? "saved" : ""]
+            .filter { !$0.isEmpty }.joined(separator: ", ")
     }
 }

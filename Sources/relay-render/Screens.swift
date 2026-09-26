@@ -25,6 +25,8 @@ enum Screens {
         }
     }
     let task = Fixture.claudeTask
+    renders.add("monitor-camera-switch-light", scheme: .light, size: CGSize(width: 1100, height: 760),
+                MonitorScreen(state: Fixture.flights.monitorState(cause: .camera), onReturn: {}, onBookmark: { _ in }))
     renders.add("monitor-claude-task-room-light", scheme: .light, size: CGSize(width: 1400, height: 900),
                 MonitorScreen(state: task.monitorState(distance: .room), onReturn: {}, onBookmark: { _ in }))
     renders.add("monitor-claude-task-large-light", scheme: .light, size: CGSize(width: 1100, height: 760),
@@ -58,6 +60,20 @@ enum Screens {
         renders.add("bar-away-\(scheme.rawValue)", scheme: scheme, barView(away))
         renders.add("bar-problem-\(scheme.rawValue)", scheme: scheme, barView(problem))
         renders.add("bar-focus-\(scheme.rawValue)", scheme: scheme, barView(watching, editing: "RA", lines: board))
+        var standby = watching
+        standby.trackingStartedAt = nil
+        standby.watchingSince = Fixture.t0
+        renders.add("bar-standby-\(scheme.rawValue)", scheme: scheme, barView(standby))
+        var camera = watching
+        camera.mode = .camera
+        camera.cameraOn = true
+        camera.cameraFacing = false
+        camera.leaveIn = 1.4
+        renders.add("bar-camera-leaving-\(scheme.rawValue)", scheme: scheme, barView(camera))
+        var paused = camera
+        paused.leaveIn = nil
+        paused.held = true
+        renders.add("bar-camera-paused-\(scheme.rawValue)", scheme: scheme, barView(paused))
     }
 
     }

@@ -79,6 +79,12 @@ public struct ChangeRow: View {
                 }
             }
             Spacer(minLength: 8)
+            if item.recovered {
+                Text("BEFORE START").font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary)
+                    .padding(.horizontal, 5).padding(.vertical, 1)
+                    .background(Capsule().strokeBorder(Theme.separator))
+                    .help("Recovered from the 30 seconds before you started tracking")
+            }
             if item.isNew {
                 Text("NEW").font(.system(size: 10, weight: .bold)).foregroundStyle(Color.accentColor)
             }

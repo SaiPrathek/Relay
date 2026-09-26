@@ -93,6 +93,9 @@ final class Settings: ObservableObject {
     /// Extra text scaling for every Relay screen (macOS apps do not get Dynamic Type).
     @Published var textScale: Double { didSet { defaults.set(textScale, forKey: "textScale") } }
 
+    /// The user has seen how the camera is used, before the system prompt.
+    @Published var cameraExplained: Bool { didSet { defaults.set(cameraExplained, forKey: "cameraExplained") } }
+
     static let sampleRates: [Double] = [0.2, 0.5, 1, 2, 4]
 
     var triggerConfig: FrameTrigger.Config {
@@ -123,6 +126,7 @@ final class Settings: ObservableObject {
         minImportance = defaults.string(forKey: "minImportance").flatMap(Importance.init(rawValue:)) ?? .normal
         viewingDistance = d.string(forKey: "viewingDistance").flatMap(GlanceSizing.Distance.init(rawValue:)) ?? .desk
         textScale = number("textScale", 1)
+        cameraExplained = d.bool(forKey: "cameraExplained")
         hasAPIKey = apiKey() != nil
     }
 

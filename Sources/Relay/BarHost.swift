@@ -6,6 +6,8 @@ import SwiftUI
 /// What the bar asks the AppDelegate to do.
 struct BarActions {
     var chooseWindow: () -> Void
+    /// Explains camera switching before the system permission prompt; calls back if the user agrees.
+    var explainCamera: (@escaping () -> Void) -> Void
     var focusStarted: () -> Void
     var openDashboards: () -> Void
     var openStudy: () -> Void
@@ -42,8 +44,11 @@ struct BarHost: View {
         let t = model.target
         return ControlBarState.build(.init(
             windowTitle: t?.displayName, appName: t?.appName, bundleID: t?.bundleID,
-            trackingStartedAt: model.isRecording ? model.timeline.trackingStartedAt : nil,
-            away: model.monitoring, mode: model.attention.mode, held: model.attention.override,
+            trackingStartedAt: model.isTracking ? model.timeline.trackingStartedAt : nil,
+            watchingSince: model.watchingSince, away: model.monitoring, awayAt: model.attention.awayAt,
+            leaveIn: model.attention.pendingLeave(now: now),
+            cameraOn: model.isRecording && model.attention.mode == .camera && model.cameraFacing != nil,
+            mode: model.attention.mode, held: model.attention.override,
             uncertain: model.attention.uncertain, cameraFacing: model.cameraFacing,
             hasSnapshot: model.timeline.snapshot != nil, changes: model.timeline.updates.count,
             fastFields: model.fieldsLocated, reading: model.reading, lookback: settings.lookback, focus: model.focus,
@@ -55,10 +60,20 @@ struct BarHost: View {
         ControlBarActions(
             chooseWindow: actions.chooseWindow,
             toggleAway: { model.toggleMonitoring() },
-            setMode: { model.setMode($0) },
+            setMode: { mode in
+                if mode == .camera, !settings.cameraExplained {
+                    actions.explainCamera {
+                        settings.cameraExplained = true
+                        model.setMode(.camera)
+                    }
+                } else {
+                    model.setMode(mode)
+                }
+            },
             resume: { model.resumeAutomatic() },
             setLookback: { settings.lookback = $0 },
             stop: { model.stop() },
+            start: { model.startTracking() },
             editFocus: {
                 focus.begin(model.focus)
                 actions.focusStarted()

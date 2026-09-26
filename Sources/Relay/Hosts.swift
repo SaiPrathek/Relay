@@ -13,7 +13,7 @@ struct MonitorHost: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             MonitorScreen(state: state(now: context.date), onReturn: onReturn,
-                          onBookmark: { model.toggleBookmark(id: $0) })
+                          onBookmark: { model.toggleBookmark(id: $0) }, onStillHere: { model.stillHere() })
                 .environment(\.textScale, settings.textScale)
         }
     }
@@ -27,7 +27,7 @@ struct MonitorHost: View {
                         lastReadFromText: model.lastReadSource == .text, hasProblem: model.problem != nil,
                         local: settings.backend == .local),
             glance: GlanceSizing(distance: settings.viewingDistance.metres, millimetresPerPoint: Display.millimetresPerPoint()),
-            now: now)
+            now: now, cause: model.switchCause)
     }
 }
 
@@ -40,7 +40,7 @@ struct RecapHost: View {
     @StateObject private var form = RecapForm()
 
     var body: some View {
-        RecapCard(state: RecapState.build(recap, bookmarked: Set(sessions.current?.bookmarks ?? [])),
+        RecapCard(state: RecapState.build(recap, bookmarked: Set(sessions.current?.bookmarks ?? []), cause: model.switchCause),
                   showEarlier: $form.showEarlier, onBookmark: { model.toggleBookmark(id: $0) }, onDismiss: onDismiss)
             .environment(\.textScale, model.settings.textScale)
             .background(VisualEffectBackground(material: .popover))
