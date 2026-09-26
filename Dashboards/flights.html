@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SkyPort · Departures</title>
+<link rel="stylesheet" href="dashboard.css">
+</head>
+<body>
+<header class="topbar">
+  <strong>SkyPort International</strong>
+  <nav><a>Departures</a><a>Arrivals</a><a>Parking</a><a>Shops &amp; dining</a><a>Lounges</a><a>Security wait</a><a>Transport</a><a>Help</a></nav>
+  <span class="spacer"></span><span class="clock">--:--:--</span>
+</header>
+<div class="banner" id="banner">Terminal 2 north security lane is closed for maintenance. Allow extra time. · Free Wi-Fi: SkyPort-Guest</div>
+<div class="layout">
+  <section>
+    <div class="panel" id="mine-panel">
+      <h2>Your flight</h2>
+      <div class="grid2">
+        <div>
+          <div style="font-size:22px;font-weight:700" id="mine-number">—</div>
+          <div class="muted" id="mine-route">—</div>
+        </div>
+        <table>
+          <tr><th>Scheduled</th><th>Estimated</th><th>Gate</th><th>Status</th></tr>
+          <tr><td id="mine-sched">—</td><td id="mine-est">—</td><td id="mine-gate">—</td><td id="mine-status">—</td></tr>
+        </table>
+      </div>
+    </div>
+    <div class="panel">
+      <h2>All departures · Terminal 2</h2>
+      <table id="board">
+        <thead><tr><th>Time</th><th>Flight</th><th>Destination</th><th>Airline</th><th>Gate</th><th>Estimated</th><th>Status</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="grid2">
+      <div class="panel"><h2>Airport notices</h2><div class="feed" id="notices"></div></div>
+      <div class="panel">
+        <h2>Security wait times</h2>
+        <table><tr><th>Checkpoint</th><th>Wait</th></tr>
+          <tr><td>T2 North</td><td id="w1">Closed</td></tr><tr><td>T2 South</td><td id="w2">14 min</td></tr>
+          <tr><td>T2 Premium</td><td id="w3">4 min</td></tr><tr><td>T3 Main</td><td id="w4">22 min</td></tr></table>
+      </div>
+    </div>
+  </section>
+  <aside>
+    <div class="ad">Upgrade to SkyLounge Plus · from $39<br><small>Advertisement</small></div>
+    <div class="panel"><h2>Weather at destination</h2><div id="weather">San Francisco · 17°C · Fog clearing by noon</div></div>
+    <div class="panel"><h2>Lounges near your gate</h2><div class="feed"><div>Aurora Lounge · Level 3 · open</div><div>Harbor Club · Level 2 · 20 min wait</div><div>Quiet Room · near A-gates</div></div></div>
+    <div class="ad">Duty free: 20% off fragrances<br><small>Advertisement</small></div>
+    <div class="panel"><h2>Parking</h2><div class="feed"><div>Short stay P1 · 82% full</div><div>Long stay P4 · 41% full</div><div>Shuttle every 10 min</div></div></div>
+  </aside>
+</div>
+<footer class="fine">Times are local. Gate information can change; always check the screens. © SkyPort</footer>
+<script src="dashboard.js"></script>
+<script>
+const { $, flash, feed } = Scenario;
+const variants = {
+  A: { flight: "RA 218", route: "New York JFK → San Francisco SFO", from: "B12", to: "B18", sched: "18:40" },
+  B: { flight: "RA 426", route: "New York JFK → Seattle SEA", from: "C20", to: "C24", sched: "19:05" },
+  C: { flight: "RA 632", route: "New York JFK → Denver DEN", from: "A10", to: "A16", sched: "18:55" },
+};
+const others = [
+  ["17:55","UA 1123","Chicago ORD","United","B3"],["18:05","DL 402","Atlanta ATL","Delta","B7"],
+  ["18:10","AA 88","Dallas DFW","American","B9"],["18:15","B6 615","Boston BOS","JetBlue","A4"],
+  ["18:20","AS 29","Portland PDX","Alaska","A6"],["18:30","WN 2210","Denver DEN","Southwest","C2"],
+  ["18:35","UA 902","Houston IAH","United","B5"],["18:45","DL 1788","Miami MIA","Delta","A8"],
+  ["18:50","AA 2475","Phoenix PHX","American","C6"],["19:00","F9 1330","Las Vegas LAS","Frontier","C8"],
+  ["19:10","NK 471","Orlando MCO","Spirit","A12"],["19:15","UA 334","Newark EWR","United","B14"],
+  ["19:25","DL 959","Minneapolis MSP","Delta","B16"],["19:30","AA 1604","Charlotte CLT","American","C10"],
+  ["19:40","B6 1101","Fort Lauderdale FLL","JetBlue","A14"],
+];
+const tag = (s) => {
+  const cls = /Delayed|Gate change/.test(s) ? "warn" : /Cancel|Final/.test(s) ? "bad" : /Boarding|Departed/.test(s) ? "good" : "";
+  return `<span class="tag ${cls}">${s}</span>`;
+};
+let mine = {};
+function render(v) {
+  const rows = others.map(([t, f, d, a, g]) => ({ t, f, d, a, g, est: t, s: "On time" }));
+  mine = { t: v.sched, f: v.flight, d: v.route.split("→ ")[1], a: "Relay Air", g: v.from, est: v.sched, s: "On time", mine: true };
+  rows.splice(6, 0, mine);
+  window.rows = rows;
+  draw();
+}
+function draw() {
+  $("#board tbody").innerHTML = window.rows.map((r) =>
+    `<tr class="${r.mine ? "mine" : ""}"><td>${r.t}</td><td>${r.f}</td><td>${r.d}</td><td>${r.a}</td><td>${r.g}</td><td>${r.est}</td><td>${tag(r.s)}</td></tr>`).join("");
+  $("#mine-number").textContent = mine.f;
+  $("#mine-sched").textContent = mine.t;
+  $("#mine-est").textContent = mine.est;
+  $("#mine-gate").textContent = mine.g;
+  $("#mine-status").innerHTML = tag(mine.s);
+}
+function update(v, changes, notice) {
+  Object.assign(mine, changes);
+  draw();
+  flash($("#mine-panel"));
+  if (notice) feed("#notices", notice);
+}
+Scenario.start({
+  variants,
+  setup(v) {
+    $("#mine-route").textContent = v.route;
+    $("#notices").innerHTML = "";
+    feed("#notices", "Welcome to Terminal 2. Boarding closes 15 minutes before departure.");
+    render(v);
+  },
+  steps: [
+    (v) => update(v, { est: addMinutes(v.sched, 20), s: "Delayed" }, `${v.flight} is delayed 20 minutes.`),
+    (v) => update(v, { g: v.to, s: "Gate change" }, `${v.flight} now departs from gate ${v.to} (was ${v.from}).`),
+    (v) => update(v, { s: "Boarding" }, `${v.flight} boarding at gate ${v.to}, groups 1–3.`),
+    (v) => update(v, { s: "Final call" }, `Final call for ${v.flight} at gate ${v.to}.`),
+    (v) => update(v, { s: "Departed", est: addMinutes(v.sched, 26) }, `${v.flight} has departed.`),
+  ],
+  noise() {
+    const rows = window.rows.filter((r) => !r.mine);
+    const r = rows[Math.floor(Math.random() * rows.length)];
+    const next = ["On time", "Boarding", "Delayed", "On time", "Gate change", "Departed"][Math.floor(Math.random() * 6)];
+    if (next === "Delayed") r.est = addMinutes(r.t, 5 * (1 + Math.floor(Math.random() * 6)));
+    if (next === "Gate change") r.g = r.g[0] + (2 + Math.floor(Math.random() * 20));
+    r.s = next;
+    draw();
+    $("#w2").textContent = `${8 + Math.floor(Math.random() * 14)} min`;
+    $("#w4").textContent = `${15 + Math.floor(Math.random() * 18)} min`;
+    if (Math.random() < 0.3) feed("#notices", `${r.f} to ${r.d}: ${next.toLowerCase()}.`);
+  },
+  noiseEvery: 6,
+});
+function addMinutes(hhmm, m) {
+  const [h, mm] = hhmm.split(":").map(Number);
+  const t = h * 60 + mm + m;
+  return `${String(Math.floor(t / 60) % 24).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
+}
+</script>
+</body>
+</html>

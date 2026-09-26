@@ -1,0 +1,238 @@
+# Design log
+
+Iterations while building Relay, in order. All measurements are from the development machine unless stated otherwise: MacBook Air M5, 24 GB, macOS 27, local model `qwen3.5:9b` in Ollama 0.34.1. The pages are the simulated dashboards in `Dashboards/`.
+
+Entries I-01 to I-09 were reconstructed after the fact from the development sessions of 2026-09-25 and 2026-09-26. From I-10 on, entries are written as the work happens.
+
+---
+
+## I-01 · A browser extension was the wrong sensor (2026-09-25)
+
+**Problem.** The first prototype was a Chrome extension plus a local Node service that tracked page elements through the DOM. It was fragile: pairing-token and server-start bugs, a sensor error state it could not leave, and hard-coded ports. It was also confusing to use: the onboarding cards and navigation did not show what to do next. It only worked for web pages, and every site needed its own selectors.
+
+**Tried.** Fixed the bugs and redesigned the navigation, then stepped back to the abstract: Relay should work with *any* live page the user is following.
+
+**Outcome.** The prototype was discarded (moved to the Trash, not archived) and replaced with a native macOS app that reads pixels from any chosen window.
+
+**For the paper.** Motivates the pixel-based, application-agnostic design: DOM access is precise but ties the tool to one platform and to per-site knowledge, while screen reading generalises at the cost of perception errors, which the later iterations deal with.
+
+## I-02 · Native floating bar (2026-09-25)
+
+**Problem.** The interaction model the user wanted was a small always-on-top toolbar, like the macOS screen-recording toolbar, that watches a chosen window.
+
+**Tried.** A Swift package built with the Command Line Tools only (no Xcode):
+- An `NSPanel` that is borderless, non-activating and floating.
+- SwiftUI content inside it.
+- ScreenCaptureKit for capturing one window.
+
+Practical problems along the way:
+- The bar was invisible because setting `isFloatingPanel` resets the window level below the Dock.
+- The bar could not be dragged because SwiftUI swallowed the mouse-down.
+- SwiftUI's `@State` macro plugin is missing without Xcode, so view state lives in `ObservableObject` classes.
+
+**Outcome.** A working bar with a window picker, a large-text view that covers the watched window, a recap card, a study console and a global shortcut (⌥⇧R).
+
+**For the paper.** Implementation section. The toolbar metaphor keeps the original interface untouched during focused use, as the abstract requires.
+
+## I-03 · Cloud model to local model (2026-09-25)
+
+**Problem.** Claude (`claude-opus-5`) reads screens well, but every screenshot is sent to a cloud service and costs money. That is a poor fit for a study about privacy and for continuous monitoring.
+
+**Tried.** Local vision models in Ollama on the laptop, with `qwen3.5:9b` chosen (6.6 GB, 5.5 GB resident on the GPU). The first requests took 20–27 s each.
+
+**Evidence.** Profiling showed that output tokens are the bottleneck:
+
+| Configuration | Time per reading |
+|---|---|
+| Final configuration | 11–12 s |
+| Reasoning (`think`) turned back on | 16 s |
+
+The 11–12 s of the final configuration breaks down as:
+- about 4 s to process the prompt: roughly 1,250 tokens including the image
+- about 7 s to generate the answer: roughly 135 tokens at about 20 tokens per second
+
+**Outcome.** The local model is the default. It runs with reasoning off, a lean schema (a headline and at most four label/value fields) and a short prompt. Claude remains optional, and its API key is stored in the Keychain.
+
+**For the paper.** System and privacy discussion: an on-device model is feasible on a consumer laptop, but at 10+ seconds per reading, latency becomes the central design constraint for everything that follows.
+
+## I-04 · Relay works out the changes itself (2026-09-25)
+
+**Problem.** The local model reported the current state reliably but described *changes* poorly. It often returned an empty change list, or invented changes.
+
+**Tried.** Asking the model only for the current state and deriving changes deterministically, by comparing each reading with the previous one field by field (`ChangeDetector`).
+
+Importance rules:
+- **Action:** words such as boarding, final call or triggered.
+- **Important:** labels such as score, gate, status, delay or alert.
+- **Normal:** everything else.
+
+Fixes found by testing on screenshots:
+- Important fields that newly appear, such as a score, are reported.
+- Action words that newly appear in the headline are reported.
+- Several changes found together are ordered by how telling their label is.
+
+**Evidence.** On the three dashboards `relay-read` reported the gate change, boarding, the goals and the alert trigger, each at the expected importance.
+
+**Outcome.** The model perceives the screen; Relay's own deterministic code interprets what changed. Claude's own change descriptions are still used when that backend is chosen.
+
+**For the paper.** A design lesson: split perception (learned, fallible) from change semantics (rule-based, testable and explainable). It also makes importance levels auditable in the study.
+
+## I-05 · Permissions that survive rebuilds (2026-09-25)
+
+**Problem.** macOS showed Screen Recording as allowed, but capture still failed. The grant was tied to an earlier ad-hoc code signature, and every rebuild produced a new one.
+
+**Tried.** A free self-signed code-signing certificate ("Relay Developer"). It gives the app a stable designated requirement, so the grant carries over between builds. The stale grant was cleared once with `tccutil reset ScreenCapture edu.cse518.relay`, and Relay now checks access by actually listing windows.
+
+**Outcome.** Permission persists across rebuilds. No paid Apple Developer ID is needed for local study machines.
+
+**For the paper.** Apparatus and study logistics: how study machines are prepared, and what participants are asked to allow.
+
+## I-06 · Full-screen windows (2026-09-26)
+
+**Problem.** Full-screen windows were missing from the window picker because they live in another Space and are not "on screen" from the current one.
+
+**Outcome.** Relay now lists off-screen windows too, filtered to titled windows that fill a display.
+
+**For the paper.** A minor implementation note, relevant because people often follow live pages in full screen.
+
+## I-07 · Camera switching did not switch (2026-09-26)
+
+**Problem.** In Camera mode the view did not switch while the user was away, even though the camera showed them as absent. The log explained two causes:
+1. A manual switch a few seconds earlier had put automatic switching on hold, and nothing on screen said so.
+2. Stray face detections kept resetting the 3-second leave delay.
+
+**Tried and kept.**
+- **`PresenceSmoother`:** a decision over a 1.5 s window of readings that needs 70% of them to agree, and holds its value otherwise.
+- **Face filter:** confidence at least 0.6, face height at least 12% of the frame, and head yaw under about 35°.
+- **Resume:** a visible yellow Resume button whenever switching is on hold.
+- **Logging:** camera output is logged, so it can be compared with the researcher's marks.
+
+**Outcome.** Not yet verified in real lighting.
+
+**For the paper.** Automatic switching is only as good as its noise handling. The override semantics also matter: they are a user-control question, and a hidden hold looks exactly like a malfunction. This feeds the manual versus automatic comparison.
+
+## I-08 · Polling to an event-driven pipeline (2026-09-26)
+
+**Problem.** Relay took a screenshot every 5 s. It skipped unchanged screens with a 48×32 thumbnail difference and sent the rest to the model. Noticing a change took up to 5 s, plus about 12 s to read it. The user wanted something very fast and robust:
+1. capture the window
+2. turn it into structured snapshots
+3. find changes from the history of those snapshots, over a time frame the user can set
+
+**Tried.** The design ran over two sessions: a brainstorm, then a plan. The architecture adopted:
+- A continuous `SCStream` that delivers only changed frames.
+- A trigger that waits for the page to settle and learns which areas are background noise.
+- Two ways to read:
+  - **Fast:** text recognition of the key facts' known positions.
+  - **Slow:** the full vision model.
+- A committed snapshot history, and a delta engine that works over any time window.
+
+**Outcome.** Implemented. See I-09 to I-13 for what the measurements changed along the way.
+
+**For the paper.** The core systems contribution. The design problem is latency versus robustness when the perception model is slow.
+
+## I-09 · Measuring the fast path before building it (2026-09-26)
+
+**Question.** Is on-device text recognition fast and accurate enough? And should the model report where each field is?
+
+**Evidence.**
+
+Apple Vision text recognition on a 1440×900 dashboard screenshot:
+
+| Setting | Time | Notes |
+|---|---|---|
+| Accurate, whole window, warm | 0.11 s | |
+| Accurate, 840×200 crop | 0.03 s | |
+| Accurate, first use in a process | about 25 s | Loads the recogniser |
+| Fast | 0.01 s | Unusable: "Adv8rti88m8nt", "19'.00" |
+
+Model-reported field positions:
+- Asked for boxes in 0–1000 coordinates, qwen3.5:9b gave accurate ones (for example, the gate cell).
+- But output doubled from 133 to 266 tokens, and a reading took 24.7 s instead of about 12 s.
+
+**Outcome.**
+- Accurate recognition is used, warmed up in the background at launch.
+- The model is *not* asked for positions. Relay finds the positions itself: it runs text recognition on the same frame and looks for each value the model reported ("learn once, read fast").
+
+**For the paper.** A measured design decision. Grounding by string matching gets the speed of OCR without paying for extra output from the model.
+
+## I-10 · Where a value is when the page moves (2026-09-26)
+
+**Problem.** Tested with `relay-read --ocr` on saved screenshots. The page layout does not stay put:
+1. **Table reflow.** A longer status text ("Gate change") shifted every column left by about 0.02 of the window width. The next column's "B18" slid into the Airline slot, which then read "Relay Air B18".
+2. **Missing text.** Text recognition missed the large "0 – 0" scoreboard, so "0-0" was matched to a small lookalike elsewhere. That later produced a garbage read of "-10".
+
+**Tried and kept.**
+- **Seeded grouping.** A read starts from the text box nearest where the value was. It only joins neighbouring boxes that are no further apart than the value's own words were when learned.
+- **Short values need confirmation.** Values of two characters or less, or all-digit values of three, are trusted only next to their label or as the single most prominent match (text at least 1.3 times the median height). Mixed codes such as "B12" count as distinctive.
+- **Shape check.** A number-like value must keep its shape when re-read (the same number of digit groups): "1 - 0" can become "1 - 1" but not "-10". A failed check counts as unreadable, and the model is asked.
+
+**Evidence.** On the flights screenshots, the fast path read the gate (B12 → B18), status ("On time" → "Gate change" → "Boarding") and estimated time correctly, in 0.13–0.14 s per frame. On the markets screenshots it read the price, change and "TRIGGERED" correctly. Sports is correct once the model has seen the large scoreboard. When unsure, Relay reports nothing rather than a false change. There are 52 unit tests, including regressions for both failures above.
+
+**For the paper.** Robustness section: the failure modes of reading pixels (reflow, recognition misses, ambiguity) and the conservative policy of declining when unsure and escalating to the model.
+
+## I-11 · macOS's change regions are useless for browsers (2026-09-26)
+
+**Problem.** In the first live run every settled change was treated as a new page, so everything went to the slow model. The diagnostics showed that ScreenCaptureKit reported the *whole* Chrome window as changed on every frame. The regions were also in window points, not pixels.
+
+**Tried.** Relay now computes its own changed regions:
+1. Each changed frame is downscaled to a 128×80 brightness grid with high-quality resampling (Accelerate `vImageScale`), so a single changed character still changes its cell.
+2. The grid is compared with the previous frame's, with a threshold of 4 out of 255.
+3. Changed cells are merged into runs along each row.
+
+**Evidence.** A clock tick now shows as 0.0–0.1% of the window changing, where it used to show as 100%.
+
+**Outcome.** The operating system's change regions are no longer used. Its frame status (unchanged frames are never delivered) is still used as the first, free filter.
+
+**For the paper.** A practical finding for anyone building on screen capture: the change hints from the compositor depend on the application and cannot be relied on for browsers.
+
+## I-12 · Guarding against misreads and races (2026-09-26)
+
+**Design.**
+- **Two agreeing reads.** A value read from text only counts after two reads agree (configurable from 1 to 3). The second read runs 0.25 s after the first.
+- **Model confirmation.** Every change committed from text triggers a model reading to confirm it.
+- **No undoing newer values.** Each field remembers when text recognition last changed it. A model reading of an older frame, arriving 12 s later, cannot undo a newer value.
+- **Readable headline.** Relay keeps the model-written headline current by substituting the new value, for example "Gate B12" → "Gate B18".
+
+**For the paper.** Robustness section, alongside I-10.
+
+## I-13 · First live result (2026-09-26)
+
+**Setup.** The markets dashboard in Chrome, with the scripted scenario running. Relay was started with `--watch`.
+
+**Evidence** (from `diagnostics.log` and the session files):
+
+| Measure | Result |
+|---|---|
+| Fast path: from settled frame to committed change | 0.17–0.23 s |
+| Alert trigger ("not triggered" → "TRIGGERED - crossed above") | Read from text in 0.21 s |
+| Model readings under load | 13–22 s |
+| First model reading after launch | 18–36 s, with the model and recogniser both loading |
+
+**Open issues.**
+1. Every price tick becomes a routine update. The recap condenses these, but the live view may be cluttered.
+2. Model readings for a "layout" change happen about every 15 s. Some area of the page is probably still judged a big change, so the rule needs tuning.
+3. Chrome may stop drawing windows it believes are hidden, and Relay's large view covers the watched window. This has not been tested yet.
+4. On the flights page the scenario did not advance while the window was in the background (unconfirmed).
+
+**For the paper.** The first evidence for the latency claim. A proper evaluation is still needed (see IDEAS.md): scripted ground truth with timestamps and many runs.
+
+## I-14 · "What does Track do?" Redesigning the controls (2026-09-26)
+
+**Problem.** The user could not tell *Track* from *Monitor*:
+- **Track** silently started the change log, and ending it had no visible effect.
+- **Monitor** switched to the large-text view.
+
+The user also wanted changes to be saved and exported.
+
+**Outcome** (implemented, not yet tested hands-on):
+- Choosing a window starts recording. The Track button is gone.
+- *Step away / I'm back* replaces Monitor / Return.
+- *Stop* ends the session and shows a summary with Export and Open in History.
+- Every session is saved automatically: snapshots and changes as JSONL, with millisecond timestamps.
+- Changes can be starred.
+- A History window has a snapshot inspector that compares any snapshot with the state N seconds earlier.
+- The user chooses the lookback window (10 s to 15 min, or since stepping away) and the rate, settle time, stability and model intervals.
+
+**Consequence to revisit.** The abstract's "thirty-second rolling history before tracking began" now appears only as the recap's "just before you left" section, because recording starts as soon as a window is chosen. Either the paper frames it that way, or a pre-roll comes back in another form.
+
+**For the paper.** A formative design iteration: an internal state with no visible outcome confuses users. It also informs the study: which controls participants need to understand.

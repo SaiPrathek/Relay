@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TradeDesk · Watchlist</title>
+<link rel="stylesheet" href="dashboard.css">
+<style>
+  .topbar { background: #232a3b; }
+  .up { color: var(--good); } .down { color: var(--bad); }
+  canvas { width: 100%; height: 180px; display: block; }
+  .big { font-size: 30px; font-weight: 800; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <strong>TradeDesk</strong>
+  <nav><a>Watchlist</a><a>Portfolio</a><a>Orders</a><a>Screener</a><a>News</a><a>Research</a><a>Alerts</a><a>Account</a></nav>
+  <span class="spacer"></span><span class="clock">--:--:--</span>
+</header>
+<div class="banner">Markets open · Prices delayed 15 minutes for non-subscribers · CPI report tomorrow 08:30</div>
+<div class="layout">
+  <section>
+    <div class="panel" id="focus-panel">
+      <h2 id="focus-title">—</h2>
+      <div class="grid2">
+        <div>
+          <div class="big" id="focus-price">—</div>
+          <div id="focus-change" class="muted">—</div>
+          <div class="muted" style="margin-top:8px">Your alert: <b id="focus-alert">—</b> · <span id="focus-alert-state">not triggered</span></div>
+        </div>
+        <canvas id="chart" width="600" height="180"></canvas>
+      </div>
+    </div>
+    <div class="panel">
+      <h2>Watchlist</h2>
+      <table id="watch"><thead><tr><th>Symbol</th><th>Name</th><th>Last</th><th>Change</th><th>%</th><th>Volume</th><th>Day range</th></tr></thead><tbody></tbody></table>
+    </div>
+  </section>
+  <aside>
+    <div class="ad">Zero-commission options trading<br><small>Advertisement</small></div>
+    <div class="panel"><h2>Market news</h2><div class="feed" id="news"></div></div>
+    <div class="panel"><h2>Indices</h2><table id="indices"></table></div>
+    <div class="ad">Open a retirement account today<br><small>Advertisement</small></div>
+  </aside>
+</div>
+<footer class="fine">Simulated prices for demonstration only. Not investment advice.</footer>
+<script src="dashboard.js"></script>
+<script>
+const { $, flash, feed } = Scenario;
+const variants = {
+  A: { sym: "ACME", name: "Acme Robotics", open: 182.4, alert: 185 },
+  B: { sym: "NOVA", name: "Nova Energy", open: 96.2, alert: 98 },
+  C: { sym: "ORBT", name: "Orbit Logistics", open: 57.8, alert: 59 },
+};
+const names = [["KRNL","Kernel Systems",241],["FRST","Frost Foods",33.1],["HLX","Helix Bio",88.7],["MNTR","Monitor Media",19.4],
+  ["PLSR","Pulsar Semis",412.3],["BRDG","Bridge Bank",51.2],["CRGO","Cargo Rail",74.9],["LUMA","Luma Retail",128.5],
+  ["SOLR","Solar Grid",22.8],["TIDE","Tide Water",45.6],["QBIT","Qubit Labs",305.1],["VRTX","Vertex Auto",67.3]];
+let rows = [], focus, history = [];
+function fmt(n) { return n.toFixed(2); }
+function draw(v) {
+  $("#watch tbody").innerHTML = rows.map((r) => {
+    const ch = r.last - r.open, cls = ch >= 0 ? "up" : "down";
+    return `<tr class="${r.mine ? "mine" : ""}"><td>${r.sym}</td><td>${r.name}</td><td>${fmt(r.last)}</td><td class="${cls}">${ch >= 0 ? "+" : ""}${fmt(ch)}</td><td class="${cls}">${fmt((100 * ch) / r.open)}%</td><td>${(r.vol / 1e6).toFixed(2)}M</td><td>${fmt(r.lo)} – ${fmt(r.hi)}</td></tr>`;
+  }).join("");
+  const ch = focus.last - focus.open;
+  $("#focus-title").textContent = `${v.sym} · ${v.name}`;
+  $("#focus-price").textContent = `$${fmt(focus.last)}`;
+  $("#focus-change").innerHTML = `<span class="${ch >= 0 ? "up" : "down"}">${ch >= 0 ? "+" : ""}${fmt(ch)} (${fmt((100 * ch) / focus.open)}%)</span> today`;
+  $("#focus-alert").textContent = `above $${fmt(v.alert)}`;
+  chart(v);
+}
+function chart(v) {
+  const c = $("#chart"), x = c.getContext("2d");
+  x.clearRect(0, 0, c.width, c.height);
+  const lo = Math.min(...history, v.alert) - 1, hi = Math.max(...history, v.alert) + 1;
+  const y = (p) => c.height - ((p - lo) / (hi - lo)) * c.height;
+  x.strokeStyle = "#c2412d"; x.setLineDash([5, 4]); x.beginPath(); x.moveTo(0, y(v.alert)); x.lineTo(c.width, y(v.alert)); x.stroke();
+  x.setLineDash([]); x.strokeStyle = "#1f4fa3"; x.lineWidth = 2; x.beginPath();
+  history.forEach((p, i) => { const px = (i / Math.max(1, history.length - 1)) * c.width; i ? x.lineTo(px, y(p)) : x.moveTo(px, y(p)); });
+  x.stroke();
+}
+function setFocus(v, price, note, alertState) {
+  focus.last = price; focus.hi = Math.max(focus.hi, price); focus.lo = Math.min(focus.lo, price);
+  history.push(price);
+  if (alertState) $("#focus-alert-state").textContent = alertState;
+  draw(v);
+  flash($("#focus-panel"));
+  if (note) feed("#news", `<b>${note}</b>`);
+}
+Scenario.start({
+  variants,
+  setup(v) {
+    rows = names.map(([sym, name, p]) => ({ sym, name, open: p, last: p, lo: p, hi: p, vol: 1e6 + Math.random() * 9e6 }));
+    focus = { sym: v.sym, name: v.name, open: v.open, last: v.open, lo: v.open, hi: v.open, vol: 4.2e6, mine: true };
+    rows.splice(3, 0, focus);
+    history = [v.open];
+    $("#focus-alert-state").textContent = "not triggered";
+    $("#news").innerHTML = "";
+    feed("#news", "Stocks edge higher ahead of inflation data.");
+    $("#indices").innerHTML = "<tr><td>Composite</td><td>18,204.5</td></tr><tr><td>Tech 100</td><td>21,877.1</td></tr><tr><td>Small cap</td><td>2,118.9</td></tr>";
+    draw(v);
+  },
+  steps: [
+    (v) => setFocus(v, v.open * 1.004, null),
+    (v) => setFocus(v, v.alert - v.alert * 0.0016, `${v.sym} approaches $${v.alert} resistance.`),
+    (v) => setFocus(v, v.alert * 1.0011, `${v.sym} breaks above $${v.alert} on heavy volume.`, "TRIGGERED — crossed above"),
+    (v) => setFocus(v, v.alert * 0.9992, `${v.sym} slips back below $${v.alert}.`, "triggered earlier, now below"),
+    (v) => setFocus(v, v.alert * 1.0004, `Session closed. ${v.sym} ends at $${fmt(v.alert * 1.0004)}.`, "market closed"),
+  ],
+  noise(v) {
+    rows.filter((r) => !r.mine).forEach((r) => {
+      r.last = Math.max(1, r.last * (1 + (Math.random() - 0.5) * 0.004));
+      r.hi = Math.max(r.hi, r.last); r.lo = Math.min(r.lo, r.last); r.vol += Math.random() * 2e5;
+    });
+    // Small wiggles in the focused stock that stay on the same side of the alert.
+    const wiggle = focus.last * (1 + (Math.random() - 0.5) * 0.0006);
+    if ((wiggle >= v.alert) === (focus.last >= v.alert)) { focus.last = wiggle; history.push(wiggle); }
+    draw(v);
+    if (Math.random() < 0.2) {
+      const r = rows[Math.floor(Math.random() * rows.length)];
+      feed("#news", `${r.sym}: analyst ${Math.random() < 0.5 ? "raises" : "trims"} price target.`);
+    }
+  },
+  noiseEvery: 4,
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,44 @@
+# Relay developer commands. Run `make` for the list.
+.DEFAULT_GOAL := help
+.PHONY: help build test app install run deploy read clean
+
+help:
+	@echo "make test     run the unit tests"
+	@echo "make build    compile everything (debug)"
+	@echo "make app      build and sign build/Relay.app"
+	@echo "make install  build and install to /Applications"
+	@echo "make run      open the installed app"
+	@echo "make deploy   test, install and relaunch (the usual loop)"
+	@echo "make read     relay-read the saved dashboard screenshots with OCR (SHOTS=dir)"
+	@echo "make clean    remove build output"
+
+build:
+	swift build
+
+# Swift Testing's macro plugin occasionally fails to load with the Command Line
+# Tools; a retry succeeds, so allow up to three attempts.
+test:
+	@for i in 1 2 3; do \
+		out=$$(swift test 2>&1); status=$$?; \
+		if echo "$$out" | grep -q "plugin for module 'TestingMacros' not found"; then \
+			echo "Swift Testing plugin failed to load, retrying ($$i)"; continue; fi; \
+		echo "$$out" | grep -E "✘|error:|Test run" ; exit $$status; \
+	done; exit 1
+
+app:
+	./scripts/build-app.sh
+
+install:
+	./scripts/install.sh
+
+run:
+	@open -a /Applications/Relay.app || (sleep 2 && open -a /Applications/Relay.app)
+
+deploy: test install run
+
+SHOTS ?= shots
+read:
+	swift run relay-read --ocr $(wildcard $(SHOTS)/*.png)
+
+clean:
+	rm -rf .build build
