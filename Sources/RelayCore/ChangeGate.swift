@@ -17,10 +17,15 @@ public struct ChangeGate: Sendable {
         self.refreshInterval = refreshInterval
     }
 
+    /// Difference in one pixel that counts on its own, so a small badge or status dot
+    /// changing colour is not averaged away over the whole window.
+    public var pixelThreshold = 24
+
     public func shouldSend(_ thumbnail: [UInt8], now: Date) -> Bool {
         guard let lastSent, let lastSentAt, lastSent.count == thumbnail.count else { return true }
         if now.timeIntervalSince(lastSentAt) >= refreshInterval { return true }
-        return Self.difference(lastSent, thumbnail) >= threshold
+        if Self.difference(lastSent, thumbnail) >= threshold { return true }
+        return zip(lastSent, thumbnail).contains { abs(Int($0) - Int($1)) >= pixelThreshold }
     }
 
     public mutating func markSent(_ thumbnail: [UInt8], now: Date) {

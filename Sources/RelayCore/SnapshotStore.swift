@@ -28,6 +28,12 @@ public struct SnapshotStore: Sendable {
     /// When text recognition last changed each field, so an older model reading that
     /// arrives later does not undo it.
     private var textChangedAt: [String: Date] = [:]
+    /// When each field last changed, to spot fields that change all the time (a
+    /// ticking timer or a "Thinking…" status) and keep them from raising alerts.
+    private var changeTimes: [String: [Date]] = [:]
+    /// Changes within `volatileWindow` that make a field volatile.
+    public static let volatileChanges = 3
+    public static let volatileWindow: TimeInterval = 60
 
     public init(requiredReads: Int = 2, retention: TimeInterval = 1800) {
         self.requiredReads = max(1, requiredReads)
@@ -42,25 +48,60 @@ public struct SnapshotStore: Sendable {
     }
 
     /// Commits a vision model reading of a frame captured at `snapshot.at`.
+    /// `onScreen` is the text recognised in the same frame: a model value that merely
+    /// rephrases a value still visible there ("52 s" for "52s") keeps the exact text.
     public mutating func commitModel(_ snapshot: Snapshot, described: [ScreenObservation.Change] = [],
-                                     now: Date = Date()) -> Commit {
+                                     onScreen: [String] = [], now: Date = Date()) -> Commit {
         let previous = current
         var next = snapshot
         next.source = .model
-        // Keep values text recognition found after this frame was captured.
+        let visible = onScreen.map(Layout.normalize)
         if let previous {
             for i in next.fields.indices {
                 let key = ChangeDetector.key(next.fields[i].label)
-                if let changed = textChangedAt[key], changed > snapshot.at, let newer = previous.value(for: key) {
-                    next.fields[i].value = newer
+                guard let old = previous.value(for: key) else { continue }
+                // Keep values text recognition found after this frame was captured.
+                if let changed = textChangedAt[key], changed > snapshot.at {
+                    next.fields[i].value = old
+                    continue
+                }
+                let o = Layout.normalize(TextSimilarity.strippingTimestamp(old))
+                let n = Layout.normalize(TextSimilarity.strippingTimestamp(next.fields[i].value))
+                if o == n || (!o.isEmpty && visible.contains { $0.contains(o) } && TextSimilarity.similarity(o, n) >= 0.6) {
+                    next.fields[i].value = old
                 }
             }
             next.at = max(snapshot.at, previous.at)
         }
         pending.removeAll()
-        let updates = ChangeDetector.updates(previous: previous, current: next, described: described, at: snapshot.at)
+        let updates = settle(ChangeDetector.updates(previous: previous, current: next, described: described, at: snapshot.at),
+                             previous: previous, next: next, at: snapshot.at)
         append(next, now: now)
         return Commit(previous: previous, current: next, updates: updates)
+    }
+
+    /// Records which fields changed and caps the importance of updates led by a
+    /// volatile field, unless the new value itself calls for action.
+    mutating func settle(_ updates: [RelayUpdate], previous: Snapshot?, next: Snapshot, at date: Date) -> [RelayUpdate] {
+        guard let previous else { return updates }
+        for field in next.fields {
+            let key = ChangeDetector.key(field.label)
+            guard let old = previous.value(for: key), ChangeDetector.normalize(old) != ChangeDetector.normalize(field.value)
+            else { continue }
+            changeTimes[key, default: []].append(date)
+            changeTimes[key]!.removeAll { date.timeIntervalSince($0) > Self.volatileWindow }
+        }
+        return updates.map { update in
+            guard let field = update.field, isVolatile(field), update.importance == .important else { return update }
+            var u = update
+            u.importance = .normal
+            return u
+        }
+    }
+
+    /// Whether a field has changed at least `volatileChanges` times in the last minute.
+    public func isVolatile(_ label: String) -> Bool {
+        (changeTimes[ChangeDetector.key(label)]?.count ?? 0) >= Self.volatileChanges
     }
 
     /// Takes values re-read by text recognition, keyed by field key; nil means the
@@ -103,7 +144,8 @@ public struct SnapshotStore: Sendable {
             next.fields[i].value = value
             textChangedAt[key] = date
         }
-        let updates = ChangeDetector.updates(previous: previous, current: next, described: [], at: date)
+        let updates = settle(ChangeDetector.updates(previous: previous, current: next, described: [], at: date),
+                             previous: previous, next: next, at: date)
         append(next, now: date)
         return TextResult(commit: Commit(previous: previous, current: next, updates: updates),
                           pending: !pending.isEmpty, failed: failed.sorted())
@@ -113,6 +155,7 @@ public struct SnapshotStore: Sendable {
         history.removeAll()
         pending.removeAll()
         textChangedAt.removeAll()
+        changeTimes.removeAll()
     }
 
     private mutating func append(_ snapshot: Snapshot, now: Date) {
