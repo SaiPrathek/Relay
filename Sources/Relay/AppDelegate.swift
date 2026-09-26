@@ -250,7 +250,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if monitorPanel == nil {
             let panel = FloatingPanel(level: .floating)
             panel.hasShadow = false
-            panel.contentView = NSHostingView(rootView: MonitorView(
+            panel.contentView = NSHostingView(rootView: MonitorHost(
                 model: model, settings: model.settings, sessions: model.sessions) { [weak self] in
                 self?.model.toggleMonitoring()
             })
@@ -268,9 +268,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         let panel = recapPanel ?? FloatingPanel(level: .floating)
-        let host = NSHostingController(rootView: RecapView(
-            recap: recap, sessions: model.sessions,
-            onBookmark: { [weak self] update in self?.model.toggleBookmark(update) },
+        let host = NSHostingController(rootView: RecapHost(
+            recap: recap, model: model, sessions: model.sessions,
             onDismiss: { [weak self] in self?.model.dismissRecap() }))
         host.sizingOptions = .preferredContentSize
         panel.contentViewController = host

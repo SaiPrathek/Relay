@@ -158,6 +158,10 @@ final class AppModel: ObservableObject {
         return info
     }
 
+    func toggleBookmark(id: UUID) {
+        if let update = timeline.updates.first(where: { $0.id == id }) { toggleBookmark(update) }
+    }
+
     func toggleBookmark(_ update: RelayUpdate) {
         sessions.toggleBookmark(update.id)
         study.log("bookmark", update.title)
