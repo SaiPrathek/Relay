@@ -101,7 +101,10 @@ public struct SnapshotStore: Sendable {
             changeTimes[key]!.removeAll { date.timeIntervalSince($0) > Self.volatileWindow }
         }
         return updates.map { update in
-            guard let field = update.field, isVolatile(field), update.importance == .important else { return update }
+            // The cap is for a ticking value (a minute, a price); a value that is a milestone
+            // by its own words ("26'" → "Half time") keeps its importance.
+            guard let field = update.field, isVolatile(field), update.importance == .important,
+                  ChangeDetector.importance(label: "", value: next.value(for: field) ?? "") == .normal else { return update }
             var u = update
             u.importance = .normal
             return u

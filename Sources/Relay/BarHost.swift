@@ -16,6 +16,7 @@ struct BarActions {
     var openHistory: () -> Void
     var openSettings: () -> Void
     var fix: (Problem.Fix) -> Void
+    var hideBar: () -> Void
     var quit: () -> Void
 }
 
@@ -54,6 +55,7 @@ struct BarHost: View {
             trackingStartedAt: model.isTracking ? model.timeline.trackingStartedAt : nil,
             watchingSince: model.watchingSince, away: model.monitoring, awayAt: model.attention.awayAt,
             leaveIn: model.attention.pendingLeave(now: now),
+            stopIn: model.stoppingAt.map { max(0, $0.timeIntervalSince(now)) },
             cameraOn: model.isRecording && model.attention.mode == .camera && model.cameraFacing != nil,
             mode: model.attention.mode, held: model.attention.override,
             uncertain: model.attention.uncertain, cameraFacing: model.cameraFacing,
@@ -80,6 +82,7 @@ struct BarHost: View {
             resume: { model.resumeAutomatic() },
             setLookback: { settings.lookback = $0 },
             stop: { model.stop() },
+            undoStop: { model.undoStop() },
             start: { model.startTracking() },
             editFocus: {
                 focus.begin(model.focus)
@@ -91,6 +94,7 @@ struct BarHost: View {
                 case "dashboards": actions.openDashboards()
                 case "study": actions.openStudy()
                 case "settings": actions.openSettings()
+                case "hide": actions.hideBar()
                 case "quit": actions.quit()
                 default: break
                 }
@@ -118,6 +122,7 @@ struct BarHost: View {
         case .cameraPermission: "Open Camera Settings"
         case .settings: "Open Settings"
         case .chooseWindow: "Choose Window"
+        case .showWindow: "Show Window"
         }
     }
 }

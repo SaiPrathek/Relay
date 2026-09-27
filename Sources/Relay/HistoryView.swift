@@ -10,13 +10,15 @@ struct SummaryHost: View {
     let export: (SessionInfo, ExportFormat) -> Void
     let openHistory: () -> Void
     let done: () -> Void
+    var doneLabel = "Done"
 
     private var info: SessionInfo { sessions.sessions.first { $0.id == summary.id } ?? summary.info }
 
     var body: some View {
         SummaryScreen(state: SummaryState.build(window: info.window, app: info.app, duration: info.duration,
                                                 updates: summary.updates, bookmarks: Set(info.bookmarks)),
-                      onBookmark: { sessions.toggleBookmark($0, in: info.id) }, openHistory: openHistory, done: done) {
+                      onBookmark: { sessions.toggleBookmark($0, in: info.id) }, openHistory: openHistory, done: done,
+                      doneLabel: doneLabel) {
             Menu("Export…") {
                 ForEach(ExportFormat.allCases, id: \.self) { format in
                     Button(format.label) { export(info, format) }
@@ -31,14 +33,12 @@ struct SummaryHost: View {
 /// SwiftUI's @State macro plugin).
 @MainActor
 final class HistoryForm: ObservableObject {
-    static let saved = "saved"
-    @Published var selection: String? = HistoryForm.saved
+    @Published var selection: String? = HistoryState.savedID
     @Published var tab = 0
     @Published var snapshotIndex = 0.0
     @Published var compare = Lookback(seconds: 30)
     @Published private(set) var snapshots: [Snapshot] = []
     @Published private(set) var changes: [RelayUpdate] = []
-
     @Published private(set) var saved: [(session: SessionInfo, update: RelayUpdate)] = []
 
     func loadSaved(_ sessions: SessionStore) {
@@ -47,190 +47,55 @@ final class HistoryForm: ObservableObject {
 
     func load(_ sessions: SessionStore) {
         loadSaved(sessions)
-        guard let id = selection, id != Self.saved else { return }
+        guard let id = selection, id != HistoryState.savedID else { return }
         snapshots = sessions.snapshots(of: id)
         changes = sessions.changes(of: id)
         snapshotIndex = Double(max(0, snapshots.count - 1))
     }
 }
 
+/// Connects the History screen to the saved sessions.
 struct HistoryView: View {
     @ObservedObject var sessions: SessionStore
+    @ObservedObject var settings: Settings
     let export: (SessionInfo, ExportFormat) -> Void
     @StateObject private var form = HistoryForm()
 
     var body: some View {
-        HSplitView {
-            List(selection: $form.selection) {
-                Label("Saved changes", systemImage: "star.fill").tag(HistoryForm.saved)
-                Section("Sessions") {
-                    ForEach(sessions.sessions) { info in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(info.window).lineLimit(1)
-                            Text("\(info.startedAt.formatted(date: .abbreviated, time: .shortened)) · \(info.changeCount) changes")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                        .tag(info.id)
-                    }
-                }
-            }
-            .listStyle(.sidebar)
-            .frame(minWidth: 220, idealWidth: 250, maxWidth: 320)
-
-            Group {
-                if form.selection == HistoryForm.saved {
-                    savedList
-                } else if let info = sessions.sessions.first(where: { $0.id == form.selection }) {
-                    detail(info)
-                } else {
-                    Text("Choose a session").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            }
-            .frame(minWidth: 520, maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .frame(minWidth: 820, minHeight: 520)
-        .onAppear { sessions.reload(); form.load(sessions) }
-        .onChange(of: form.selection) { form.load(sessions) }
-        // Saved items are read from disk only when the list of sessions or bookmarks changes,
-        // not on every recorded change.
-        .onChange(of: sessions.sessions.map(\.bookmarks)) { form.loadSaved(sessions) }
+        HistoryScreen(state: state, selection: $form.selection, tab: $form.tab, snapshotIndex: $form.snapshotIndex,
+                      compare: $form.compare, actions: HistoryActions(
+                          bookmark: { id, session in sessions.toggleBookmark(id, in: session) },
+                          export: { id, format in
+                              if let info = sessions.sessions.first(where: { $0.id == id }), let f = ExportFormat(rawValue: format) {
+                                  export(info, f)
+                              }
+                          },
+                          reveal: { id in NSWorkspace.shared.activateFileViewerSelecting([sessions.folder(id)]) }))
+            .environment(\.textScale, settings.textScale)
+            .onAppear { sessions.reload(); form.load(sessions) }
+            .onChange(of: form.selection) { form.load(sessions) }
+            // Saved items are read from disk only when the list of sessions or bookmarks changes,
+            // not on every recorded change.
+            .onChange(of: sessions.sessions.map(\.bookmarks)) { form.loadSaved(sessions) }
     }
 
-    // MARK: Saved changes
-
-    private var savedList: some View {
-        let saved = form.saved
-        return VStack(alignment: .leading, spacing: 0) {
-            Text("Saved changes").font(.title2.weight(.semibold)).padding([.horizontal, .top], 18)
-            Text("Changes you starred in the large view, the recap or a session.")
-                .foregroundStyle(.secondary).padding(.horizontal, 18).padding(.bottom, 8)
-            if saved.isEmpty {
-                Text("Nothing saved yet. Click ☆ next to a change to keep it here.")
-                    .foregroundStyle(.secondary).padding(18)
-                Spacer()
-            } else {
-                List(saved, id: \.update.id) { item in
-                    HStack(alignment: .firstTextBaseline) {
-                        changeRow(item.update, bookmarked: true, session: item.session.id)
-                        Text(item.session.window).font(.caption).foregroundStyle(.secondary).lineLimit(1).frame(maxWidth: 160)
-                    }
-                }
-            }
+    private var state: HistoryState {
+        let clock = TimeFormatting()
+        let detail = sessions.sessions.first { $0.id == form.selection }.map { info in
+            HistoryState.Detail(
+                id: info.id, window: info.window,
+                subtitle: "\(info.app) · \(info.startedAt.formatted(date: .abbreviated, time: .standard)) · \(SessionStore.duration(info.duration))\(info.endedAt == nil ? " · recording" : "") · \(info.participant), \(info.condition)",
+                changes: form.changes.reversed().map { ChangeItem($0, time: clock.clock($0.at), bookmarked: info.bookmarks.contains($0.id)) },
+                snapshots: form.snapshots)
         }
-    }
-
-    // MARK: One session
-
-    private func detail(_ info: SessionInfo) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(info.window).font(.title2.weight(.semibold)).lineLimit(1)
-                    Text("\(info.app) · \(info.startedAt.formatted(date: .abbreviated, time: .standard)) · \(SessionStore.duration(info.duration))\(info.endedAt == nil ? " · recording" : "") · \(info.participant), \(info.condition)")
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Menu("Export…") {
-                    ForEach(ExportFormat.allCases, id: \.self) { format in
-                        Button(format.label) { export(info, format) }
-                    }
-                }
-                .fixedSize()
-                Button {
-                    NSWorkspace.shared.activateFileViewerSelecting([sessions.folder(info.id)])
-                } label: {
-                    Image(systemName: "folder")
-                }
-                .help("Show the session's files in Finder")
-            }
-            Picker("", selection: $form.tab) {
-                Text("Changes (\(form.changes.count))").tag(0)
-                Text("Snapshots (\(form.snapshots.count))").tag(1)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
-            if form.tab == 0 {
-                if form.changes.isEmpty {
-                    Text("No changes were recorded.").foregroundStyle(.secondary)
-                    Spacer()
-                } else {
-                    List(form.changes.reversed()) { update in
-                        changeRow(update, bookmarked: info.bookmarks.contains(update.id), session: info.id)
-                    }
-                }
-            } else {
-                snapshotInspector
-            }
-        }
-        .padding(18)
-    }
-
-    /// The same row as the large view and the recap (consistency).
-    private func changeRow(_ update: RelayUpdate, bookmarked: Bool, session: String) -> some View {
-        ChangeRow(ChangeItem(update, time: TimeFormatting().clock(update.at), bookmarked: bookmarked), titleSize: 13, rail: false) {
-            _ in sessions.toggleBookmark(update.id, in: session)
-        }
-    }
-
-    // MARK: Snapshots
-
-    private var snapshotInspector: some View {
-        let snaps = form.snapshots
-        return VStack(alignment: .leading, spacing: 10) {
-            if snaps.isEmpty {
-                Text("No snapshots were recorded.").foregroundStyle(.secondary)
-                Spacer()
-            } else {
-                let index = min(Int(form.snapshotIndex), snaps.count - 1)
-                let snap = snaps[index]
-                let baseline = snaps.last { $0.at <= snap.at.addingTimeInterval(-form.compare.seconds) }
-                let deltas = DeltaEngine.fieldDeltas(from: baseline, to: snap)
-                HStack {
-                    Text("Snapshot \(index + 1) of \(snaps.count)").monospacedDigit()
-                    Text(snap.at.formatted(.dateTime.hour().minute().second())).monospacedDigit().foregroundStyle(.secondary)
-                    Text(snap.source == .text ? "read from on-screen text" : "read by the model")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                if snaps.count > 1 {
-                    Slider(value: $form.snapshotIndex, in: 0...Double(snaps.count - 1), step: 1)
-                }
-                HStack(alignment: .top, spacing: 16) {
-                    ScrollView {
-                        Text(json(snap)).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .padding(8)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.05)))
-                    VStack(alignment: .leading, spacing: 8) {
-                        Picker("Compared with", selection: $form.compare) {
-                            ForEach(Lookback.presets.filter { !$0.isSinceAway }, id: \.self) {
-                                Text("\($0.shortLabel) earlier").tag($0)
-                            }
-                        }
-                        .fixedSize()
-                        if baseline == nil {
-                            Text("Recording had not started yet.").foregroundStyle(.secondary)
-                        } else if deltas.isEmpty {
-                            Text("No field changed.").foregroundStyle(.secondary)
-                        } else {
-                            ForEach(deltas, id: \.label) { d in
-                                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                    Image(systemName: ImportanceStyle(d.importance).symbol).foregroundStyle(ImportanceStyle(d.importance).color)
-                                        .font(.system(size: d.importance == .normal ? 6 : 10)).frame(width: 12)
-                                    Text("\(d.label): \(d.before ?? "—") → \(d.after)")
-                                }
-                            }
-                        }
-                        Spacer()
-                    }
-                    .frame(width: 240, alignment: .leading)
-                }
-            }
-        }
-    }
-
-    private func json(_ snapshot: Snapshot) -> String {
-        (try? SessionStore.prettyEncoder.encode(snapshot)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+        return HistoryState(
+            sessions: sessions.sessions.map {
+                .init(id: $0.id, window: $0.window,
+                      subtitle: "\($0.startedAt.formatted(date: .abbreviated, time: .shortened)) · \($0.changeCount) changes")
+            },
+            saved: form.saved.map { .init(item: ChangeItem($0.update, time: clock.clock($0.update.at), bookmarked: true),
+                                          sessionID: $0.session.id, window: $0.session.window) },
+            detail: detail,
+            exportFormats: ExportFormat.allCases.map { .init(id: $0.rawValue, label: $0.label) })
     }
 }

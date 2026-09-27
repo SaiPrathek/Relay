@@ -722,3 +722,50 @@ The user also wanted changes to be saved and exported.
   - the trust items in the console;
   - balance at 12 participants;
   - protocol and README corrections.
+
+## I-30 · Live runs: what only showed up on a real screen (2026-09-27)
+
+**Problem.** Phases A–D had been checked offline (tests, replays, renders). The user freed the screen for a live run: a simulated coding task in Terminal, then the three dashboards in Chrome, with Relay deployed and driven by script (`--start --watch <tag>`), and scored against ground truth (the task's own log, then the dashboards' key events).
+
+**Found and fixed** (each has a regression test built from the live data):
+1. **Hidden windows.** The machine uses Stage Manager. A window in its side strip is reported as on screen, with a 133×106 thumbnail frame off the display's edge. macOS does not draw it, so Relay got no frames. A WARNING line reached the log 20 s late, and the window could not even be chosen. Now:
+   - the window list includes hidden titled windows, marked "(hidden)";
+   - `WatchTarget.visibility` checks every second that the window lies on a display and is not entirely under other apps' windows (the Dock's invisible full-screen window is ignored; it first gave a false "covered");
+   - the bar says so, with **Show Window** (activates the owning app);
+   - the study log records `window-hidden` / `window-visible` with the duration.
+
+   Rerun with the window visible: the same WARNING was reported 1 s after it appeared.
+2. **Duplicate field labels.** The model returned two fields both labelled "status". Every reading compared the second with the first and re-raised the same needs-action update and notification, 8 times in 3 minutes. Now:
+   - labels are made unique on decoding ("status 2");
+   - the detector ignores a value the previous reading also had under that label.
+3. **Start then Stop.** When Start disappears, Stop slides under the cursor, and the user's second click ended a 2-second session. Stop now waits 5 s with **Undo**, while reading continues, so nothing is missed. Stepping away cancels a pending Stop.
+4. **Title bar as facts.** The model read Terminal's title bar ("auto_run.sh", "120×30") as fields and missed the phase. The title bar is now cropped from the model's image, and its text (matched to the window title) is left out of every read.
+5. **Late phase lines.** A new line such as "PHASE 3/5 Building" waited 13–80 s for the model. A new line that starts with an important field's first word ("phase") is now reported at once. The model's later field change is not reported again, but only for distinctive values of 12 characters or more.
+6. **Model repeats.** The model's events repeated lines the text log had reported: "ERROR: TEST FAILED" came out three times. The cause was a timestamped log line versus the model's copy without its timestamp. These are now matched when close in time, and text-read values are registered too.
+7. **Decoy rows.** On the flights board, another flight's "Boarding" raised an action alert, and the followed flight's real "Boarding" 9 s later was then taken for a repeat. Now:
+   - a one- or two-word urgent line is only an alert inside the followed item's field slots; elsewhere it asks the model to check at once;
+   - short values are never used to drop a model field change.
+8. **Wrong row after the page moved.** A notice pushed the board down a row, and the status slot read the next flight's "Departed", then "On time". A value that fills its own box (so it has no prefix to anchor it) is now anchored to the other text on its row, not counting other fields' values. If none of that text is on the line, the read fails and the model is asked.
+9. **Stale headlines.** A model reading of an older frame than the latest text commit restated an old headline as news ("RA 218 · Gate B18 · Boarding" after it had departed). Headline-only updates from such readings are dropped.
+10. **Layout learned from the wrong values.** After a slow model reading, Relay looked for the committed values in the model's older frame. Text reads had already moved them on, so 0 of 4 fields were found and fast reads stopped. It now learns from the model's own values for that frame.
+11. **Milestones rated routine.** "Half time" and "Full time" replaced a ticking minute, which is volatile, so they were capped at routine. Milestone phrases (half/full time, delayed, departed, gate change, red card, suspended, market closed) are now important, and the volatile cap spares them.
+12. **Scenario strip.** The dashboards' strip changed its text with every key event ("key event 1/6"), and the model reported the strip itself. Its text is now static while running.
+
+**Evidence.**
+- **Coding task, urgent lines** (WARNING, ERROR: TEST FAILED, TASK COMPLETE): reported within 1 s in every visible run (runs 3 and 4).
+- **Flights, key events reported within 30 s and naming the new value:**
+  - run 1: 4 of 6 (before the fixes);
+  - run 2: 4 of 6 (fix 8 not yet in);
+  - run 3: 3 of 6 (with the decoy guard, before the held-back check and before fix 10).
+  - Misses were model-bound: model readings took **20–44 s** during these runs, against 8–16 s measured on screenshots in I-27. They ran while builds and tests were compiling on the same machine. From now on the log records Ollama's own timing (prompt tokens and seconds, answer tokens and seconds) for each read.
+- **Sports** (before fixes 10 and 11): 1 of 6 events.
+
+**Scoring.** A detection now has to mention the key event's new value, in `StudyMeasures` and the run scorer alike. Crediting any important report in the window counted old news and noise as detections.
+
+**Clean rerun (fixes 7–12, nothing compiling).** Flights: **6 of 6** key events reported within 4 s, each naming the new value; 8 of 9 reports matched a key event. The sports and markets runs were cut short: Relay was stopped by hand 50 s into sports and 2 min into markets, with the window hidden or covered in between, so they give no numbers. With nothing compiling, Ollama answered in 4–12 s per reading, against 20–44 s earlier.
+
+**Not verified.** Sports and markets with fixes 7–12. The user chose not to rerun them before moving on.
+
+**Hide Toolbar.** During the rerun the user looked for the bar's close and minimise buttons. A floating panel has none, so the Options menu now has **Hide Toolbar**, which replaces the Set Focus item that moved inline and so keeps the menu at six items. Recording and the hotkey continue, and the Dock icon or ⌘B brings the bar back. The study log records `bar-hidden`.
+
+**For the paper.** Offline tests could not find most of these faults; the screen as the user has it did: Stage Manager, overlapping windows, tables of similar rows, slow models. The system section should state the visibility precondition ("Relay can only read what macOS draws"). The evaluation should report detection against dashboard ground truth, with model latency as the main limit.

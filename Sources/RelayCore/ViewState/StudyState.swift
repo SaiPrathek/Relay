@@ -24,6 +24,7 @@ public struct StudyState: Equatable, Sendable {
         ("noticed-update", "Noticed update"),
         ("resumed-task", "Resumed monitoring"),
         ("false-switch", "False switch"),
+        ("probe", "Asked “what changed?”"),
         ("session-end", "Session end"),
     ]
 
@@ -35,10 +36,18 @@ public struct StudyState: Equatable, Sendable {
     public var presentedPhrase: String
     /// The last text-entry trial, e.g. "32.4 wpm · KSPC 0.84 · 0.0% errors".
     public var lastTrial: String?
+    /// The key events since the participant last noticed something: the correct answer
+    /// to "what changed?", for scoring.
+    public var probeExpected: [String] = []
+    /// A probe was asked and not yet scored.
+    public var probePending = false
+    public var likertDetail: String?
 
     public static func build(participant: String, condition: String, conditions: [String], variants: [String],
                              entries: [StudyEntry], susAnswers: [Int], tlxRatings: [Int], phraseIndex: Int,
-                             lastTrial: TextEntryTrial?, error: String?, format: TimeFormatting = TimeFormatting()) -> StudyState {
+                             lastTrial: TextEntryTrial?, error: String?, session: [StudyEntry] = [], likert: [Int] = [],
+                             format: TimeFormatting = TimeFormatting()) -> StudyState {
+        let lastProbe = session.last { $0.kind == "probe" || $0.kind == "probe-score" }
         let plan = LatinSquare.plan(participant: participant, conditions: conditions, variants: variants)
         return StudyState(
             plan: plan.enumerated().map { Step(id: $0.offset, condition: $0.element.condition, variant: $0.element.variant,
@@ -51,7 +60,10 @@ public struct StudyState: Equatable, Sendable {
             presentedPhrase: Questionnaires.phrases[phraseIndex % Questionnaires.phrases.count],
             lastTrial: lastTrial.map { t in
                 String(format: "%.1f wpm · KSPC %.2f · %.1f%% errors", t.wpm, t.kspc, t.errorRate ?? 0)
-            })
+            },
+            probeExpected: StudyMeasures.probeAnswer(session),
+            probePending: lastProbe?.kind == "probe",
+            likertDetail: Questionnaires.likert(likert))
     }
 }
 

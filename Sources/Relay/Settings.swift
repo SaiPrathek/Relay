@@ -104,7 +104,38 @@ final class Settings: ObservableObject {
     /// The user has seen how the camera is used, before the system prompt.
     @Published var cameraExplained: Bool { didSet { defaults.set(cameraExplained, forKey: "cameraExplained") } }
 
-    static let sampleRates: [Double] = [0.2, 0.5, 1, 2, 4]
+    /// What the Settings screen edits.
+    var values: SettingsValues {
+        get {
+            var v = SettingsValues()
+            v.backend = backend; v.localModel = localModel; v.model = model
+            v.sampleRate = sampleRate; v.settle = settle; v.requiredReads = requiredReads
+            v.modelInterval = modelInterval; v.heartbeat = heartbeat
+            v.viewingDistance = viewingDistance; v.textScale = textScale
+            v.lookback = lookback; v.minImportance = minImportance; v.keepWindowLive = keepWindowLive
+            v.notifyLevel = notifyLevel
+            return v
+        }
+        set {
+            // Assigned only when changed, so each change is saved and published once.
+            if backend != newValue.backend { backend = newValue.backend }
+            if localModel != newValue.localModel { localModel = newValue.localModel }
+            if model != newValue.model { model = newValue.model }
+            if sampleRate != newValue.sampleRate { sampleRate = newValue.sampleRate }
+            if settle != newValue.settle { settle = newValue.settle }
+            if requiredReads != newValue.requiredReads { requiredReads = newValue.requiredReads }
+            if modelInterval != newValue.modelInterval { modelInterval = newValue.modelInterval }
+            if heartbeat != newValue.heartbeat { heartbeat = newValue.heartbeat }
+            if viewingDistance != newValue.viewingDistance { viewingDistance = newValue.viewingDistance }
+            if textScale != newValue.textScale { textScale = newValue.textScale }
+            if lookback != newValue.lookback { lookback = newValue.lookback }
+            if minImportance != newValue.minImportance { minImportance = newValue.minImportance }
+            if keepWindowLive != newValue.keepWindowLive { keepWindowLive = newValue.keepWindowLive }
+            if notifyLevel != newValue.notifyLevel { notifyLevel = newValue.notifyLevel }
+        }
+    }
+
+    static let sampleRates = SettingsValues.sampleRates
 
     var triggerConfig: FrameTrigger.Config {
         var c = FrameTrigger.Config()

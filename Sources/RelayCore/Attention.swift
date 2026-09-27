@@ -19,7 +19,7 @@ public enum SwitchCause: String, Codable, Sendable {
     public var reason: String {
         switch self {
         case .button: "you pressed Step away"
-        case .hotkey: "you pressed ⌥⇧R"
+        case .hotkey: "you pressed \(Shortcut.label)"
         case .camera: "the camera didn't see you at the screen"
         }
     }

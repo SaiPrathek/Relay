@@ -195,6 +195,52 @@ extension WatchTarget {
         return (info[kCGWindowIsOnscreen as String] as? Bool) ?? false
     }
 
+    enum Visibility: Equatable {
+        case visible
+        /// On screen but entirely under other windows; many apps stop drawing then.
+        case covered
+        /// Minimised, on another Space or in Stage Manager's side strip: not drawn at all.
+        case hidden
+    }
+
+    /// Whether macOS is drawing the window. Relay's own panels do not count as covering it.
+    static func visibility(_ windowID: CGWindowID) -> Visibility {
+        guard isOnScreen(windowID), let frame = currentFrame(of: windowID), onDisplay(frame) else { return .hidden }
+        let own = ProcessInfo.processInfo.processIdentifier
+        let above = (CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow, .excludeDesktopElements], windowID) as? [[String: Any]] ?? [])
+            .filter { ($0[kCGWindowOwnerPID as String] as? Int32) != own && ($0[kCGWindowAlpha as String] as? Double ?? 1) > 0.1
+                // Only ordinary app windows: the Dock and menu bar own invisible full-screen windows.
+                && ($0[kCGWindowLayer as String] as? Int ?? 0) == 0 }
+            .compactMap { ($0[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) } }
+        guard !above.isEmpty else { return .visible }
+        // Sample a grid of points; a window with any uncovered point still gets drawn.
+        let steps = 16
+        for i in 0...steps {
+            for j in 0...steps {
+                let p = CGPoint(x: frame.minX + frame.width * CGFloat(i) / CGFloat(steps),
+                                y: frame.minY + frame.height * CGFloat(j) / CGFloat(steps))
+                if !above.contains(where: { $0.insetBy(dx: -0.5, dy: -0.5).contains(p) }) { return .visible }
+            }
+        }
+        return .covered
+    }
+
+    /// Mostly on a display. Stage Manager reports a window in its side strip as on screen,
+    /// with a thumbnail-sized frame off the display's edge.
+    static func onDisplay(_ frame: CGRect) -> Bool {
+        guard frame.width > 0, frame.height > 0 else { return false }
+        var count: UInt32 = 0
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+        guard CGGetActiveDisplayList(16, &ids, &count) == .success else { return true }
+        let shown = ids.prefix(Int(count)).map { CGDisplayBounds($0).intersection(frame) }.filter { !$0.isNull }
+            .reduce(0) { $0 + $1.width * $1.height }
+        return shown >= frame.width * frame.height * 0.5
+    }
+
+    static func ownerPID(_ windowID: CGWindowID) -> pid_t? {
+        (CGWindowListCopyWindowInfo([.optionIncludingWindow], windowID) as? [[String: Any]])?.first?[kCGWindowOwnerPID as String] as? pid_t
+    }
+
     static func currentFrame(of windowID: CGWindowID) -> CGRect? {
         guard let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], windowID) as? [[String: Any]],
               let info = list.first,

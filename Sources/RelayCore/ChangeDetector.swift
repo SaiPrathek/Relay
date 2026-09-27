@@ -16,6 +16,11 @@ public enum ChangeDetector {
     static let finishedWords: Set<String> = ["done", "complete", "completed", "finished", "succeeded"]
     /// Whole words that are worth knowing about soon whatever the field is called.
     static let warningWords: Set<String> = ["warning", "warnings", "deprecated", "retrying"]
+    /// Phrases that mark a milestone in whatever is followed (a match, a flight, a
+    /// market), also worth knowing about soon. From the dashboard runs: "Half time" and
+    /// "Full time" replaced a ticking minute and were rated routine (I-30).
+    static let milestonePhrases = ["half time", "half-time", "halftime", "full time", "full-time", "fulltime", "final score",
+                                   "delayed", "departed", "gate change", "red card", "suspended", "halted", "market closed"]
     /// Facts whose change is worth knowing about soon.
     /// Most telling first; also used to order several changes found together.
     static let importantLabels = ["alert", "score", "gate", "status", "delay", "departure", "estimated", "result", "phase", "state"]
@@ -38,6 +43,8 @@ public enum ChangeDetector {
             let level = importance(label: field.label, value: field.value)
             if let old = before[key(field.label)] {
                 guard normalize(old.value) != normalize(field.value) else { continue }
+                // A value the previous reading also had under this label is not new.
+                if previous.fields.contains(where: { key($0.label) == key(field.label) && normalize($0.value) == normalize(field.value) }) { continue }
                 changed.append((field, old.value, level))
             } else if let twin = orphans.first(where: { normalize($0.value) == normalize(field.value) }) {
                 renamed.insert(key(twin.label))
@@ -101,6 +108,7 @@ public enum ChangeDetector {
         if words.contains(where: failureWords.contains) { return .action }
         if finished(TextSimilarity.strippingTimestamp(cleaned)) { return .action }
         if words.contains(where: warningWords.contains) { return .important }
+        if milestonePhrases.contains(where: { affirms(cleaned, $0) }) { return .important }
         let l = label.lowercased()
         return importantLabels.contains(where: l.contains) ? .important : .normal
     }

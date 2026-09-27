@@ -10,9 +10,11 @@ public struct StudyBindings {
     public var sus: Binding<[Int]>
     public var tlx: Binding<[Int]>
     public var typed: Binding<String>
+    public var likert: Binding<[Int]>
 
     public init(participant: Binding<String>, condition: Binding<String>, section: Binding<Int>, answer: Binding<String>,
-                sus: Binding<[Int]>, tlx: Binding<[Int]>, typed: Binding<String>) {
+                sus: Binding<[Int]>, tlx: Binding<[Int]>, typed: Binding<String>, likert: Binding<[Int]> = .constant([0, 0, 0, 0, 0])) {
+        self.likert = likert
         self.participant = participant
         self.condition = condition
         self.section = section
@@ -33,11 +35,16 @@ public struct StudyActions {
     public var showLog: () -> Void
     public var export: () -> Void
     public var exportMeasures: () -> Void
+    public var scoreProbe: (String) -> Void
+    public var submitLikert: () -> Void
 
     public init(mark: @escaping (String) -> Void = { _ in }, recordAnswer: @escaping () -> Void = {},
                 submitSUS: @escaping () -> Void = {}, submitTLX: @escaping () -> Void = {},
                 submitPhrase: @escaping () -> Void = {}, nextPhrase: @escaping () -> Void = {},
-                showLog: @escaping () -> Void = {}, export: @escaping () -> Void = {}, exportMeasures: @escaping () -> Void = {}) {
+                showLog: @escaping () -> Void = {}, export: @escaping () -> Void = {}, exportMeasures: @escaping () -> Void = {},
+                scoreProbe: @escaping (String) -> Void = { _ in }, submitLikert: @escaping () -> Void = {}) {
+        self.scoreProbe = scoreProbe
+        self.submitLikert = submitLikert
         self.mark = mark
         self.recordAnswer = recordAnswer
         self.submitSUS = submitSUS
@@ -72,6 +79,7 @@ public struct StudyScreen: View {
                 Text("Text entry").tag(1)
                 Text("SUS").tag(2)
                 Text("NASA-TLX").tag(3)
+                Text("Ratings").tag(4)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -79,6 +87,7 @@ public struct StudyScreen: View {
             case 1: textEntry
             case 2: sus
             case 3: tlx
+            case 4: ratings
             default: session
             }
             if let error = state.error { Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red) }
@@ -120,7 +129,7 @@ public struct StudyScreen: View {
                 }
                 .padding(4)
             }
-            Text("Press a mark the moment it happens; ⌘1–⌘7 work from the keyboard. Use participant codes, never names.")
+            Text("Press a mark the moment it happens: ⌃⌥1–⌃⌥8 work from any app, so the participant's window keeps focus. Use participant codes, never names.")
                 .font(.callout).foregroundStyle(.secondary)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 8)], spacing: 8) {
                 ForEach(Array(StudyState.marks.enumerated()), id: \.offset) { i, mark in
@@ -128,7 +137,7 @@ public struct StudyScreen: View {
                         HStack {
                             Text(mark.label)
                             Spacer()
-                            Text("⌘\(i + 1)").foregroundStyle(.secondary)
+                            Text("⌃⌥\(i + 1)").foregroundStyle(.secondary)
                         }
                         .frame(maxWidth: .infinity)
                     }
@@ -136,6 +145,7 @@ public struct StudyScreen: View {
                     .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .command)
                 }
             }
+            if state.probePending { probe }
             HStack {
                 TextField("Participant answer or observation", text: b.answer).onSubmit(actions.recordAnswer)
                 Button("Record", action: actions.recordAnswer)
@@ -162,6 +172,49 @@ public struct StudyScreen: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(height: 150)
+        }
+    }
+
+    /// The correct answer to "what changed?" and three scoring buttons.
+    private var probe: some View {
+        GroupBox("Score the answer to “what changed?”") {
+            VStack(alignment: .leading, spacing: 8) {
+                if state.probeExpected.isEmpty {
+                    Text("Nothing changed since they last noticed something: “nothing” is correct.").foregroundStyle(.secondary)
+                } else {
+                    Text("Changed since they last noticed:").font(.callout).foregroundStyle(.secondary)
+                    ForEach(state.probeExpected, id: \.self) { Text("• \($0)").fontWeight(.medium) }
+                }
+                HStack {
+                    Button("Correct") { actions.scoreProbe("correct") }
+                    Button("Partly") { actions.scoreProbe("partial") }
+                    Button("Wrong") { actions.scoreProbe("wrong") }
+                }
+                .controlSize(.large)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(4)
+        }
+    }
+
+    private var ratings: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("After each block: 1 = strongly disagree, 7 = strongly agree.").font(.callout).foregroundStyle(.secondary)
+            ForEach(Array(Questionnaires.likertItems.enumerated()), id: \.offset) { i, item in
+                HStack {
+                    Text(item.text).scaledFont(12).frame(maxWidth: .infinity, alignment: .leading)
+                    Picker("", selection: Binding(get: { b.likert.wrappedValue[i] }, set: { b.likert.wrappedValue[i] = $0 })) {
+                        ForEach(1...7, id: \.self) { Text("\($0)").tag($0) }
+                    }
+                    .pickerStyle(.segmented).labelsHidden().frame(width: 230)
+                    .accessibilityLabel(item.key)
+                }
+            }
+            HStack {
+                Text(state.likertDetail == nil ? "Answer all five items" : "Ready to record").fontWeight(.semibold)
+                Spacer()
+                Button("Record Ratings", action: actions.submitLikert).disabled(state.likertDetail == nil)
+            }
         }
     }
 
@@ -217,17 +270,17 @@ public struct StudyScreen: View {
                         Text(scale.0).fontWeight(.medium)
                         Text(scale.1).font(.caption).foregroundStyle(.secondary)
                         Spacer()
-                        Text("\(b.tlx.wrappedValue[i])").monospacedDigit()
+                        Text(b.tlx.wrappedValue[i] < 0 ? "—" : "\(b.tlx.wrappedValue[i])").monospacedDigit()
                     }
-                    Slider(value: Binding(get: { Double(b.tlx.wrappedValue[i]) }, set: { b.tlx.wrappedValue[i] = Int($0) }),
+                    Slider(value: Binding(get: { Double(max(0, b.tlx.wrappedValue[i])) }, set: { b.tlx.wrappedValue[i] = Int($0) }),
                            in: 0...100, step: 5)
                         .accessibilityLabel(scale.0)
                 }
             }
             HStack {
-                Text(state.tlxScore.map { String(format: "Raw TLX %.1f", $0) } ?? "").fontWeight(.semibold)
+                Text(state.tlxScore.map { String(format: "Raw TLX %.1f", $0) } ?? "Rate all six scales").fontWeight(.semibold)
                 Spacer()
-                Button("Record TLX", action: actions.submitTLX)
+                Button("Record TLX", action: actions.submitTLX).disabled(state.tlxScore == nil)
             }
         }
     }

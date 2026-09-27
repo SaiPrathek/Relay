@@ -32,15 +32,25 @@ public enum LatinSquare {
         Int(participant.filter(\.isNumber)).flatMap { $0 > 0 ? $0 : nil }
     }
 
-    /// The study plan for one participant: condition order from the balanced square and
-    /// dashboard scenario variants from an independent cyclic square, so a variant is
-    /// never tied to a condition.
+    /// Scenario orders for three conditions and three scenarios, one per row of the
+    /// balanced square (participant p uses row p mod 6). Found by exhaustive search: over
+    /// every 6 participants each condition meets each scenario twice, each scenario is in
+    /// each position twice, and each scenario follows each other twice (I-30).
+    static let variantOrders3 = [[0, 1, 2], [2, 0, 1], [1, 2, 0], [0, 2, 1], [2, 1, 0], [1, 0, 2]]
+
+    /// The study plan for one participant: condition order from the balanced square,
+    /// and scenario (dashboard variant) order chosen so no scenario is tied to a condition.
     public static func plan(participant: String, conditions: [String], variants: [String]) -> [(condition: String, variant: String)] {
         let p = (number(participant) ?? 1) - 1
-        let c = balanced(conditions.count), v = cyclic(variants.count)
-        // A different step for variants (2p, not p) so a condition is not always paired
-        // with the same variant.
-        let order = c[p % c.count], variantOrder = v[(2 * p + p / c.count) % v.count]
+        let c = balanced(conditions.count)
+        let order = c[p % c.count]
+        let variantOrder: [Int]
+        if conditions.count == 3, variants.count == 3 {
+            variantOrder = variantOrders3[p % variantOrders3.count]
+        } else {
+            let v = cyclic(variants.count)
+            variantOrder = v[(2 * p + p / c.count) % v.count]
+        }
         return order.enumerated().map { i, ci in (conditions[ci], variants[variantOrder[i % variants.count]]) }
     }
 }

@@ -52,7 +52,9 @@ public struct MenuSpec: Equatable, Sendable {
          .init("dashboards", "Open Demo Dashboards", symbol: "rectangle.3.group")],
         [.init("study", "Study Console…", symbol: "list.clipboard"),
          .init("settings", "Settings…", symbol: "gearshape", shortcut: "⌘,")],
-        [.init("quit", "Quit Relay", symbol: "power", shortcut: "⌘Q")],
+        // A floating panel has no window buttons: hiding is the bar's close/minimise.
+        [.init("hide", "Hide Toolbar", symbol: "eye.slash"),
+         .init("quit", "Quit Relay", symbol: "power", shortcut: "⌘Q")],
     ])
 
     /// The Options menu before the overhaul (commit 23bbb26), for the audit.

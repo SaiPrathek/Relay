@@ -25,6 +25,8 @@ public struct ControlBarState: Equatable, Sendable {
     /// Tracking has started; in standby only the last thirty seconds are kept.
     public var tracking: Bool
     public var away: Bool
+    /// Stop was pressed and can still be undone.
+    public var stopping: Bool
     /// The camera is running (shown on the bar, for privacy).
     public var cameraOn: Bool
     public var mode: SwitchMode
@@ -45,6 +47,8 @@ public struct ControlBarState: Equatable, Sendable {
         public var awayAt: Date?
         /// Seconds until the camera switches to the away view, while it is deciding.
         public var leaveIn: TimeInterval?
+        /// Seconds until a pending Stop takes effect.
+        public var stopIn: TimeInterval?
         public var cameraOn: Bool
         public var mode: SwitchMode
         public var held: Bool
@@ -61,7 +65,7 @@ public struct ControlBarState: Equatable, Sendable {
 
         public init(windowTitle: String? = nil, appName: String? = nil, bundleID: String? = nil, trackingStartedAt: Date? = nil,
                     watchingSince: Date? = nil, away: Bool = false, awayAt: Date? = nil, leaveIn: TimeInterval? = nil,
-                    cameraOn: Bool = false, mode: SwitchMode = .manual, held: Bool = false, uncertain: Bool = false,
+                    stopIn: TimeInterval? = nil, cameraOn: Bool = false, mode: SwitchMode = .manual, held: Bool = false, uncertain: Bool = false,
                     cameraFacing: Bool? = nil, hasSnapshot: Bool = false, changes: Int = 0, fastFields: Int = 0,
                     reading: Bool = false, lookback: Lookback = Lookback(seconds: 30), focus: String = "",
                     editingFocus: Bool = false, problem: Problem? = nil) {
@@ -73,6 +77,7 @@ public struct ControlBarState: Equatable, Sendable {
             self.away = away
             self.awayAt = awayAt
             self.leaveIn = leaveIn
+            self.stopIn = stopIn
             self.cameraOn = cameraOn
             self.mode = mode
             self.held = held
@@ -105,7 +110,9 @@ public struct ControlBarState: Equatable, Sendable {
         }
         var detail = "Choose a window to start"
         if watching {
-            if let leave = i.leaveIn {
+            if let stop = i.stopIn {
+                detail = tracking ? "Saving in \(max(1, Int(stop.rounded(.up)))) s…" : "Stopping in \(max(1, Int(stop.rounded(.up)))) s…"
+            } else if let leave = i.leaveIn {
                 detail = "Switching in \(Int(leave.rounded(.up))) s…"
             } else if i.mode == .camera, i.held {
                 detail = "Camera paused"
@@ -122,7 +129,7 @@ public struct ControlBarState: Equatable, Sendable {
         let status: Status = i.problem != nil ? .problem : !watching ? .idle : !tracking ? .standby : i.away ? .away : .recording
         return ControlBarState(windowTitle: i.windowTitle, appName: i.appName, bundleID: i.bundleID, status: status,
                                statusTitle: title, statusDetail: detail, reading: i.reading, recording: watching,
-                               tracking: tracking, away: i.away, cameraOn: i.cameraOn, mode: i.mode, held: i.held,
+                               tracking: tracking, away: i.away, stopping: watching && i.stopIn != nil, cameraOn: i.cameraOn, mode: i.mode, held: i.held,
                                lookback: i.lookback, focus: i.focus, editingFocus: i.editingFocus, problem: i.problem)
     }
 }

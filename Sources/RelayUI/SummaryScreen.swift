@@ -8,9 +8,12 @@ public struct SummaryScreen<ExportMenu: View>: View {
     let onBookmark: (UUID) -> Void
     let openHistory: () -> Void
     let done: () -> Void
+    /// "Quit" when the summary was shown because Relay is quitting.
+    let doneLabel: String
 
     public init(state: SummaryState, onBookmark: @escaping (UUID) -> Void, openHistory: @escaping () -> Void,
-                done: @escaping () -> Void, @ViewBuilder exportMenu: () -> ExportMenu) {
+                done: @escaping () -> Void, doneLabel: String = "Done", @ViewBuilder exportMenu: () -> ExportMenu) {
+        self.doneLabel = doneLabel
         self.state = state
         self.onBookmark = onBookmark
         self.openHistory = openHistory
@@ -49,7 +52,7 @@ public struct SummaryScreen<ExportMenu: View>: View {
                 exportMenu
                 Button("Open in History", action: openHistory)
                 Spacer()
-                Button("Done", action: done).buttonStyle(PrimaryButtonStyle(height: 30)).keyboardShortcut(.defaultAction)
+                Button(doneLabel, action: done).buttonStyle(PrimaryButtonStyle(height: 30)).keyboardShortcut(.defaultAction)
             }
         }
         .padding(22)

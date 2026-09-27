@@ -47,13 +47,22 @@ public enum Questionnaires {
         return Double(zip(ratings, weights).map(*).reduce(0, +)) / 15
     }
 
-    /// Relay-specific items, 1–7 agreement.
-    public static let trustItems = [
-        "I trusted Relay to tell me about important changes.",
-        "I felt in control of when Relay switched views.",
-        "I was comfortable with how Relay used the camera.",
-        "The large view told me what I needed at a glance.",
+    /// Relay-specific items after each block, 1 (strongly disagree) … 7 (strongly agree).
+    /// The keys are the analysis columns (analysis/analyze.py); the abstract compares
+    /// the conditions on trust, control, privacy and convenience.
+    public static let likertItems: [(key: String, text: String)] = [
+        ("trust", "I trusted Relay to tell me about important changes."),
+        ("control", "I felt in control of when the view switched."),
+        ("privacy", "I was comfortable with how my screen and camera were used."),
+        ("convenience", "Keeping track of the page this way was convenient."),
+        ("reliability", "Relay reported the changes that happened reliably."),
     ]
+
+    /// The log detail for complete Likert answers ("trust=6 control=5 …"), or nil.
+    public static func likert(_ answers: [Int]) -> String? {
+        guard answers.count == likertItems.count, answers.allSatisfy({ (1...7).contains($0) }) else { return nil }
+        return zip(likertItems, answers).map { "\($0.key)=\($1)" }.joined(separator: " ")
+    }
 
     /// Phrases for the text-entry task, in the vocabulary of the demo dashboards.
     public static let phrases = [
