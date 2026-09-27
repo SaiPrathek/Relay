@@ -769,3 +769,11 @@ The user also wanted changes to be saved and exported.
 **Hide Toolbar.** During the rerun the user looked for the bar's close and minimise buttons. A floating panel has none, so the Options menu now has **Hide Toolbar**, which replaces the Set Focus item that moved inline and so keeps the menu at six items. Recording and the hotkey continue, and the Dock icon or ⌘B brings the bar back. The study log records `bar-hidden`.
 
 **For the paper.** Offline tests could not find most of these faults; the screen as the user has it did: Stage Manager, overlapping windows, tables of similar rows, slow models. The system section should state the visibility precondition ("Relay can only read what macOS draws"). The evaluation should report detection against dashboard ground truth, with model latency as the main limit.
+
+## I-31 · Reverted to the pre-overhaul app (2026-09-27)
+
+**Decision.** After using the app with the overhauled UI (I-6 onward) and the hardening pass (I-26 to I-30), the user preferred Relay as it was before the overhaul. The whole app (sources, tests, dashboards, analysis, and the HCI and evaluation docs) is restored to commit 23bbb26 in a new commit, so every later change stays in the history. This research log is kept, so the record of what was tried and measured survives.
+
+**What is lost from the running app.** The native RelayUI screens and offscreen renders, the study console and bridge, the 30 s pre-roll, the switch causes, the hidden-window detection, and the pipeline and model fixes from the audit and live runs. Their entries above describe versions that are no longer in the app.
+
+**For the paper.** This is a first-person preference against a redesign built from HCI models (KLM, Hick–Hyman, Fitts) and audits. It is worth reporting: the model-driven changes were not preferred in use, and which of them to bring back, and in what form, is an open question.

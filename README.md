@@ -27,12 +27,11 @@ The first time:
 
 | Control | What it does |
 |---|---|
-| **Choose Window** | Pick the window to follow. Relay starts in **standby**: it reads the window and keeps only the last 30 seconds, in memory. Windows in another Space or Stage Manager's side strip are listed as "(hidden)"; macOS does not draw them, so Relay says so until the window is back on screen. |
-| **Start** | Starts tracking and saving the session, keeping the 30 seconds before it (marked "Before start"). The first Step away also starts tracking. |
-| **Step away / I'm back** | Switch between the window and the large view of the current status and recent changes. Shortcut: ⌥⇧R from any app while a window is watched (the letter follows your keyboard layout). Coming back shows a recap. Needs-action changes while you are away also post a macOS notification (Settings › Notify me while away). |
+| **Choose Window** | Pick the window to follow. Recording starts right away and the session is saved automatically. |
+| **Step away / I'm back** | Switch between the window and the large view of the current status and recent changes. Shortcut: ⌥⇧R from any app. Coming back shows a recap. |
 | **Manual / Camera** | Manual switches only on the button or shortcut. Camera switches when you step away or turn your head away (about 35°), after a short delay. A manual switch in Camera mode holds until you press **Resume**. |
 | **Lookback (30s ▾)** | How far back the large view shows changes: 10 s to 15 min, or since you stepped away. Fields that changed show what they were before. |
-| **Stop** | After 5 seconds in which **Undo** keeps tracking (reading continues meanwhile, so nothing is missed), ends the recording and shows a summary, with Export (JSON, CSV or text) and Open in History. Quitting while tracking shows the summary first. |
+| **Stop** | Ends the recording and shows a summary, with Export (JSON, CSV or text) and Open in History. |
 | **Options** | Focus hint, History and saved changes (⌘Y), demo dashboards, study console, settings. |
 
 Click ☆ next to any change, in the large view, the recap or History, to save it. **History** lists every session, its changes and every snapshot Relay read, with a comparison against the state some seconds earlier.
@@ -41,11 +40,11 @@ Click ☆ next to any change, in the large view, the recap or History, to save i
 
 ## Demo dashboards
 
-Options › **Open Demo Dashboards** opens three simulated, deliberately crowded pages: flights, a live match, and a market watchlist. Each runs six key events about the followed item, with matched variants A, B and C and the same seeded background noise. Use the dark strip at the bottom of the page to start the scenario and set the time between key events. While Relay runs, each key event is sent to its study log (127.0.0.1 only) as ground truth; **Download events** saves them otherwise. URL options: `?variant=B&step=20&autostart=1&p=P04`, `jump=N` to show the page after its first N key events, and `tag=run7` to add a tag to the window title so `--watch run7` finds exactly that window. With a local model, use at least 30–60 seconds between key events so each one is read before the next.
+Options › **Open Demo Dashboards** opens three simulated, deliberately crowded pages: flights, a live match, and a market watchlist. Each runs a scripted scenario with matched variants A, B and C. Use the dark strip at the bottom of the page to start the scenario and set the time between key events. URL options: `?variant=B&step=20&autostart=1`, `jump=N` to show the page after its first N key events, and `tag=run7` to add a tag to the window title so `--watch run7` finds exactly that window. With a local model, use at least 20–30 seconds between key events so each one is read before the next.
 
 ## Study console
 
-Options › **Study Console…** records the participant code and condition (kept across launches; the condition sets Relay's mode, and the baseline hides Relay's views while it keeps logging), and researcher marks from any app with ⌃⌥1–8: participant left or returned, noticed update, resumed monitoring, false switch, and "what changed?" probes, which the console scores against the dashboard's key events. Its tabs hold the text-entry task, SUS, NASA-TLX and five 1–7 ratings (trust, control, privacy, convenience, reliability). Relay also logs its own actions automatically: tracking, switches and their cause, recaps and how long they stayed open, every update it detected, and when the watched window was hidden. Entries are appended to `~/Library/Application Support/Relay/study.jsonl`; **Export Measures CSV…** feeds `analysis/analyze.py` (see [the protocol](docs/evaluation/PROTOCOL.md)).
+Options › **Study Console…** records the participant code, condition (baseline, manual, camera) and researcher marks: participant left or returned, noticed update, resumed monitoring, false switch, and answers. Relay also logs its own actions automatically: tracking, switches and their cause, overrides, recaps and how long they stayed open, and every update it detected. Entries are appended to `~/Library/Application Support/Relay/study.jsonl` and can be exported as JSON.
 
 ## Reading the screen
 
@@ -62,7 +61,7 @@ To check the pipeline against saved screenshots, run `swift run relay-read --ocr
 
 ## Development
 
-`make test` runs the unit tests, and `make deploy` tests, installs to /Applications and relaunches. `make` lists the other commands. For live checks, `open -a Relay --args --watch "SkyPort"` starts recording the first window whose title contains the text.
+`make test` runs the unit tests, and `make deploy` tests, installs to /Applications and relaunches. `make` lists the other commands. Every push to GitHub is built and tested by the CI workflow in `.github/workflows/ci.yml`. For live checks, `open -a Relay --args --watch "SkyPort"` starts recording the first window whose title contains the text.
 
 The design history, measurements and ideas for the report are in [docs/research](docs/research/README.md).
 
@@ -77,9 +76,7 @@ The design history, measurements and ideas for the report are in [docs/research]
 ## Status
 
 Verified:
-- **Tests:** 103 core tests pass.
-- **Live runs:** in a simulated coding task, WARNING, ERROR and TASK COMPLETE lines were reported within 1 s. On the flights dashboard, 6 of 6 key events were reported within 4 s (see LOG I-30).
-- **Study bridge:** the dashboards' events reach the study log from Chrome.
+- **Tests:** 52 core tests pass.
 - **Fast reads on saved screenshots:** the flight gate and status, and the market price and alert, were read correctly in about 0.15 s.
 - **Live run on the markets dashboard:** text reads committed changes in 0.17–0.23 s, including the alert trigger.
 

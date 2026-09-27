@@ -1,5 +1,15 @@
 import Foundation
-import RelayCore
+
+struct StudyEntry: Codable, Identifiable {
+    var id = UUID()
+    var at: Date
+    var participant: String
+    var condition: String
+    /// "researcher" for marks made in the study console, "relay" for what the app did.
+    var source: String
+    var kind: String
+    var detail: String
+}
 
 /// Append-only study log. Relay records its own switches and recaps automatically;
 /// the researcher records ground truth (physical away/return, noticed updates, answers).
@@ -7,23 +17,14 @@ import RelayCore
 final class StudyLog: ObservableObject {
     static let conditions = ["baseline", "manual", "camera"]
 
-    /// Kept across launches, so a crash or restart mid-session keeps the right labels.
-    @Published var participant: String { didSet { UserDefaults.standard.set(participant, forKey: "studyParticipant") } }
-    @Published var condition: String { didSet { UserDefaults.standard.set(condition, forKey: "studyCondition") } }
+    @Published var participant = "P01"
+    @Published var condition = "manual"
     @Published private(set) var recent: [StudyEntry] = []
-    /// Everything logged since launch, for the probe's correct answer.
-    @Published private(set) var session: [StudyEntry] = []
     @Published private(set) var lastError: String?
 
     let fileURL: URL
 
-    /// Baseline: the participant watches the page without Relay's views; Relay still
-    /// reads and logs, so detection is measured against the same ground truth.
-    var isBaseline: Bool { condition == "baseline" }
-
     init() {
-        participant = UserDefaults.standard.string(forKey: "studyParticipant") ?? "P01"
-        condition = UserDefaults.standard.string(forKey: "studyCondition").flatMap { Self.conditions.contains($0) ? $0 : nil } ?? "manual"
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Relay", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -35,8 +36,6 @@ final class StudyLog: ObservableObject {
                                source: source, kind: kind, detail: detail)
         recent.insert(entry, at: 0)
         if recent.count > 30 { recent.removeLast() }
-        session.append(entry)
-        if session.count > 5000 { session.removeFirst(session.count - 5000) }
         do {
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601

@@ -72,7 +72,7 @@ const others = [
   ["19:40","B6 1101","Fort Lauderdale FLL","JetBlue","A14"],
 ];
 const tag = (s) => {
-  const cls = /Delayed|Gate change/.test(s) ? "warn" : /Cancel|Final|closing/.test(s) ? "bad" : /Boarding|Departed/.test(s) ? "good" : "";
+  const cls = /Delayed|Gate change/.test(s) ? "warn" : /Cancel|Final/.test(s) ? "bad" : /Boarding|Departed/.test(s) ? "good" : "";
   return `<span class="tag ${cls}">${s}</span>`;
 };
 let mine = {};
@@ -107,31 +107,25 @@ Scenario.start({
     render(v);
   },
   steps: [
-    (v) => (update(v, { est: addMinutes(v.sched, 20), s: "Delayed" }, `${v.flight} is delayed 20 minutes.`),
-            { field: "Status", value: "Delayed", importance: "important" }),
-    (v) => (update(v, { g: v.to, s: "Gate change" }, `${v.flight} now departs from gate ${v.to} (was ${v.from}).`),
-            { field: "Gate", value: v.to, importance: "important" }),
-    (v) => (update(v, { s: "Boarding" }, `${v.flight} boarding at gate ${v.to}, groups 1–3.`),
-            { field: "Status", value: "Boarding", importance: "action" }),
-    (v) => (update(v, { s: "Final call" }, `Final call for ${v.flight} at gate ${v.to}.`),
-            { field: "Status", value: "Final call", importance: "action" }),
-    (v) => (update(v, { s: "Gate closing" }, `Gate ${v.to} closes in 5 minutes for ${v.flight}.`),
-            { field: "Status", value: "Gate closing", importance: "action" }),
-    (v) => (update(v, { s: "Departed", est: addMinutes(v.sched, 26) }, `${v.flight} has departed.`),
-            { field: "Status", value: "Departed", importance: "important" }),
+    (v) => update(v, { est: addMinutes(v.sched, 20), s: "Delayed" }, `${v.flight} is delayed 20 minutes.`),
+    (v) => update(v, { g: v.to, s: "Gate change" }, `${v.flight} now departs from gate ${v.to} (was ${v.from}).`),
+    (v) => update(v, { s: "Boarding" }, `${v.flight} boarding at gate ${v.to}, groups 1–3.`),
+    (v) => update(v, { s: "Final call" }, `Final call for ${v.flight} at gate ${v.to}.`),
+    (v) => update(v, { s: "Departed", est: addMinutes(v.sched, 26) }, `${v.flight} has departed.`),
   ],
   noise() {
     const rows = window.rows.filter((r) => !r.mine);
-    const r = rows[Math.floor(Scenario.random() * rows.length)];
-    const next = ["On time", "Boarding", "Delayed", "On time", "Gate change", "Departed"][Math.floor(Scenario.random() * 6)];
-    if (next === "Delayed") r.est = addMinutes(r.t, 5 * (1 + Math.floor(Scenario.random() * 6)));
-    if (next === "Gate change") r.g = r.g[0] + (2 + Math.floor(Scenario.random() * 20));
+    const r = rows[Math.floor(Math.random() * rows.length)];
+    const next = ["On time", "Boarding", "Delayed", "On time", "Gate change", "Departed"][Math.floor(Math.random() * 6)];
+    if (next === "Delayed") r.est = addMinutes(r.t, 5 * (1 + Math.floor(Math.random() * 6)));
+    if (next === "Gate change") r.g = r.g[0] + (2 + Math.floor(Math.random() * 20));
     r.s = next;
     draw();
-    $("#w2").textContent = `${8 + Math.floor(Scenario.random() * 14)} min`;
-    $("#w4").textContent = `${15 + Math.floor(Scenario.random() * 18)} min`;
-    if (Scenario.random() < 0.3) feed("#notices", `${r.f} to ${r.d}: ${next.toLowerCase()}.`);
+    $("#w2").textContent = `${8 + Math.floor(Math.random() * 14)} min`;
+    $("#w4").textContent = `${15 + Math.floor(Math.random() * 18)} min`;
+    if (Math.random() < 0.3) feed("#notices", `${r.f} to ${r.d}: ${next.toLowerCase()}.`);
   },
+  noiseEvery: 6,
 });
 function addMinutes(hhmm, m) {
   const [h, mm] = hhmm.split(":").map(Number);

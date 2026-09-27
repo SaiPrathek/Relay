@@ -17,37 +17,9 @@ func option(_ name: String) -> String? {
 }
 let model = option("--model") ?? LocalReading.defaultModel
 let focus = option("--focus") ?? ""
-// 1024 px matches what the app sends the local model (ScreenWatcher.jpegForVision).
-let maxSide = CGFloat(Double(option("--max") ?? "1024") ?? 1024)
+let maxSide = CGFloat(Double(option("--max") ?? "1568") ?? 1568)
 let useOCR = args.contains("--ocr")
 args.removeAll { $0 == "--ocr" }
-
-// --replay screen-text.jsonl: rates every line a session's text log recorded, as the
-// live pipeline would now, and prints the ones that would be announced.
-if let replay = option("--replay") {
-    let decoder = JSONDecoder()
-    decoder.dateDecodingStrategy = .iso8601
-    let lines = ((try? String(contentsOfFile: replay, encoding: .utf8)) ?? "").split(separator: "\n")
-    var announced: [(String, Date)] = []
-    var counts: [Importance: Int] = [:]
-    let format = DateFormatter()
-    format.dateFormat = "HH:mm:ss"
-    for line in lines {
-        guard let entry = try? decoder.decode(ScreenTextLog.Entry.self, from: Data(line.utf8)), !entry.isBaseline else { continue }
-        announced.removeAll { !$0.0.hasPrefix("@") && entry.at.timeIntervalSince($0.1) > ScreenTextLog.repeatAfter }
-        for text in entry.added {
-            let level = ChangeDetector.lineImportance(text)
-            counts[level, default: 0] += 1
-            guard level != .normal else { continue }
-            let key = ScreenTextLog.announceKey(text)
-            if announced.contains(where: { ScreenTextLog.sameAnnouncement($0.0, key) }) { continue }
-            announced.append((key, entry.at))
-            print("\(format.string(from: entry.at))  \(level.rawValue.padding(toLength: 9, withPad: " ", startingAt: 0))  \(text)")
-        }
-    }
-    print("lines added: \(counts.values.reduce(0, +)); rated important \(counts[.important] ?? 0), action \(counts[.action] ?? 0)")
-    exit(0)
-}
 guard !args.isEmpty else {
     print("usage: relay-read [--model NAME] [--focus TEXT] image…")
     exit(2)
@@ -80,9 +52,6 @@ var layout = Layout()
 for path in args {
     guard let data = jpeg(path) else { print("✗ cannot read \(path)"); continue }
     var text: [TextBox] = []
-    // The app always reads the frame's text first and gives it to the model, numbered.
-    if let cg = image(path) { text = (try? TextReader.read(cg)) ?? [] }
-    let screen = ScreenTextLog.lines(text)
     if useOCR, let cg = image(path) {
         let t = Date()
         text = (try? TextReader.read(cg)) ?? []
@@ -100,8 +69,7 @@ for path in args {
     let title = focus.isEmpty ? path : "\(path)\nThe person cares most about: \(focus)"
     let started = Date()
     do {
-        let body = try LocalReading.requestBody(jpeg: data, windowTitle: title, previous: previous,
-                                                screen: screen.map(\.text), model: model)
+        let body = try LocalReading.requestBody(jpeg: data, windowTitle: title, previous: previous, model: model)
         let (reply, response) = try await URLSession.shared.data(for: LocalReading.request(body: body))
         let o = try LocalReading.parse(status: (response as? HTTPURLResponse)?.statusCode ?? 0, data: reply, model: model)
         print(String(format: "── %@  (%.1f s)", (path as NSString).lastPathComponent, Date().timeIntervalSince(started)))
@@ -115,14 +83,9 @@ for path in args {
         print("   headline: \(o.headline)")
         for f in o.fields { print("   · \(f.label): \(f.value)") }
         for u in o.updates(since: previous, at: Date()) { print("   ▸ [\(u.importance.rawValue)] \(u.title)\(u.detail.isEmpty ? "" : " — " + u.detail)") }
-        for e in o.events { print("   ◆ event [\(e.importance.rawValue)] \(e.text)") }
         previous = o.snapshot(at: Date())
         if useOCR {
-            var hints: [String: CGRect] = [:]
-            for (field, line) in zip(o.fields, o.fieldLines) {
-                if let line, line <= screen.count { hints[ChangeDetector.key(field.label)] = screen[line - 1].rect }
-            }
-            layout = Layout.learn(fields: o.fields, text: text, previous: layout, hints: hints)
+            layout = Layout.learn(fields: o.fields, text: text)
             print("   located \(layout.slots.count)/\(o.fields.count) fields: \(layout.slots.values.map(\.label).sorted().joined(separator: ", "))")
         }
     } catch {
