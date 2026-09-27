@@ -86,19 +86,9 @@ public struct FrameTrigger: Sendable {
         pendingModel = Self.stronger(pendingModel, reason)
     }
 
-    /// Claims a model reading. Returns the previous reading time, for `modelSkipped`.
-    @discardableResult
-    public mutating func modelStarted(now: Date) -> Date? {
-        let previous = lastModelAt
+    public mutating func modelStarted(now: Date) {
         lastModelAt = now
         pendingModel = nil
-        return previous
-    }
-
-    /// A claimed reading was not sent (the window looked the same), so it does not
-    /// use up the rate limit.
-    public mutating func modelSkipped(previous: Date?) {
-        lastModelAt = previous
     }
 
     /// What to read now, if anything. Call on every frame and on a short timer.
@@ -161,7 +151,7 @@ public struct FrameTrigger: Sendable {
         return !regions.isEmpty && dirty.contains { d in regions.contains { $0.intersects(d) } }
     }
 
-    public static func coverage(_ rects: [CGRect]) -> Double {
+    static func coverage(_ rects: [CGRect]) -> Double {
         Double(cells(rects).count) / Double(columns * rows)
     }
 
@@ -170,11 +160,8 @@ public struct FrameTrigger: Sendable {
         for r in rects {
             let r = r.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
             guard !r.isNull else { continue }
-            // A rect ending exactly on a cell boundary does not reach into the next cell.
-            let x0 = min(columns - 1, Int(r.minX * Double(columns)))
-            let x1 = min(columns - 1, max(x0, Int((r.maxX * Double(columns)).rounded(.up)) - 1))
-            let y0 = min(rows - 1, Int(r.minY * Double(rows)))
-            let y1 = min(rows - 1, max(y0, Int((r.maxY * Double(rows)).rounded(.up)) - 1))
+            let x0 = Int(r.minX * Double(columns)), x1 = min(columns - 1, Int(r.maxX * Double(columns)))
+            let y0 = Int(r.minY * Double(rows)), y1 = min(rows - 1, Int(r.maxY * Double(rows)))
             for y in y0...max(y0, y1) { for x in x0...max(x0, x1) { cells.insert(y * columns + x) } }
         }
         return cells

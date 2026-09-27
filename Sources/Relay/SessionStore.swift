@@ -93,19 +93,7 @@ final class SessionStore: ObservableObject {
             (try? Data(contentsOf: folder.appendingPathComponent("session.json")))
                 .flatMap { try? Self.decoder.decode(SessionInfo.self, from: $0) }
         }
-        .map(closeIfAbandoned)
         .sorted { $0.startedAt > $1.startedAt }
-    }
-
-    /// A session left open by a crash or force-quit would show a duration that keeps
-    /// growing: close it at its last recorded change or snapshot.
-    private func closeIfAbandoned(_ info: SessionInfo) -> SessionInfo {
-        guard info.endedAt == nil, info.id != current?.id else { return info }
-        var closed = info
-        let last = ((changes(of: info.id) as [RelayUpdate]).map(\.at) + (snapshots(of: info.id) as [Snapshot]).map(\.at)).max()
-        closed.endedAt = last ?? info.startedAt
-        write(closed)
-        return closed
     }
 
     func folder(_ id: String) -> URL { root.appendingPathComponent(id, isDirectory: true) }
@@ -115,7 +103,7 @@ final class SessionStore: ObservableObject {
     func begin(app: String, window: String, participant: String, condition: String, settings: [String: String]) {
         let now = Date()
         let stamp = DateFormatter()
-        stamp.dateFormat = "yyyy-MM-dd_HH-mm-ss-SSS"
+        stamp.dateFormat = "yyyy-MM-dd_HH-mm-ss"
         let safeApp = app.filter { $0.isLetter || $0.isNumber }
         let id = "\(stamp.string(from: now))_\(safeApp.isEmpty ? "Window" : safeApp)"
         try? FileManager.default.createDirectory(at: folder(id), withIntermediateDirectories: true)
@@ -191,10 +179,7 @@ final class SessionStore: ObservableObject {
     }
 
     func export(_ info: SessionInfo, as format: ExportFormat, to url: URL) throws {
-        let text = exportText(info, as: format)
-        // An empty export means something could not be read: say so instead of writing it.
-        guard !text.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
-        try text.write(to: url, atomically: true, encoding: .utf8)
+        try exportText(info, as: format).write(to: url, atomically: true, encoding: .utf8)
     }
 
     func exportText(_ info: SessionInfo, as format: ExportFormat) -> String {
@@ -202,8 +187,7 @@ final class SessionStore: ObservableObject {
         switch format {
         case .json:
             struct Export: Encodable { var session: SessionInfo; var snapshots: [Snapshot]; var changes: [RelayUpdate] }
-            guard let data = try? Self.prettyEncoder.encode(Export(session: info, snapshots: snapshots(of: info.id), changes: changes))
-            else { return "" }
+            let data = (try? Self.prettyEncoder.encode(Export(session: info, snapshots: snapshots(of: info.id), changes: changes))) ?? Data()
             return String(decoding: data, as: UTF8.self)
         case .csv:
             func cell(_ s: String) -> String { "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }

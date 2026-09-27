@@ -28,7 +28,7 @@
       <h2 id="competition">Premier Division · Matchday 14</h2>
       <div class="score">
         <div class="team" id="home">—</div>
-        <div><div class="nums" id="nums">0 — 0</div><div class="min" id="minute">Kick-off</div><div class="min" id="cards"></div></div>
+        <div><div class="nums" id="nums">0 — 0</div><div class="min" id="minute">Kick-off</div></div>
         <div class="team away" id="away">—</div>
       </div>
     </div>
@@ -68,7 +68,7 @@ function drawScore(v) {
   $("#away").textContent = v.away;
   $("#nums").textContent = `${g[0]} — ${g[1]}`;
   $("#minute").textContent = typeof minute === "number" ? `${minute}′` : minute;
-  Scenario.title(`${v.home} ${g[0]}-${g[1]} ${v.away} · MatchCentre`);
+  document.title = `${v.home} ${g[0]}-${g[1]} ${v.away} · MatchCentre`;
 }
 function drawStats() {
   $("#stats").innerHTML = Object.entries(stats).map(([k, [a, b]]) =>
@@ -92,7 +92,6 @@ Scenario.start({
   variants,
   setup(v) {
     g = [0, 0]; minute = 12;
-    $("#cards").textContent = "";
     stats = { Possession: [52, 48], Shots: [4, 3], "Shots on target": [1, 1], Corners: [2, 1], Fouls: [3, 5] };
     otherGames.forEach((o) => (o.s = [0, 0]));
     $("#commentary").innerHTML = "";
@@ -100,34 +99,29 @@ Scenario.start({
     drawScore(v); drawStats(); drawOthers(); drawTable(v);
   },
   steps: [
-    (v) => { minute = 24; g = [1, 0]; event(v, `GOAL! ${v.home} 1 — 0. ${v.s1} finishes from the edge of the box.`);
-             return { field: "Score", value: "1 — 0", importance: "important" }; },
-    (v) => { minute = "Half time"; event(v, `Half time: ${v.home} 1 — 0 ${v.away}.`);
-             return { field: "Status", value: "Half time", importance: "important" }; },
-    (v) => { minute = 68; g = [1, 1]; event(v, `GOAL! ${v.away} equalise, 1 — 1. ${v.s2} heads in a corner.`);
-             return { field: "Score", value: "1 — 1", importance: "important" }; },
-    (v) => { minute = 81; $("#cards").textContent = `Red card: ${v.s3} (${v.away})`; event(v, `Red card for ${v.s3}. ${v.away} are down to ten.`);
-             return { field: "Cards", value: `Red card: ${v.s3}`, importance: "important" }; },
-    (v) => { minute = 89; g = [2, 1]; event(v, `GOAL! ${v.home} lead 2 — 1. Late winner from ${v.s1}.`);
-             return { field: "Score", value: "2 — 1", importance: "important" }; },
-    (v) => { minute = "Full time"; event(v, `Full time: ${v.home} 2 — 1 ${v.away}.`);
-             return { field: "Status", value: "Full time", importance: "important" }; },
+    (v) => { minute = 24; g = [1, 0]; event(v, `GOAL! ${v.home} 1 — 0. ${v.s1} finishes from the edge of the box.`); },
+    (v) => { minute = "Half time"; event(v, `Half time: ${v.home} 1 — 0 ${v.away}.`); },
+    (v) => { minute = 68; g = [1, 1]; event(v, `GOAL! ${v.away} equalise, 1 — 1. ${v.s2} heads in a corner.`); },
+    (v) => { minute = 81; event(v, `Yellow card for ${v.s3} (${v.away}).`); },
+    (v) => { minute = 89; g = [2, 1]; event(v, `GOAL! ${v.home} lead 2 — 1. Late winner from ${v.s1}.`); },
+    (v) => { minute = "Full time"; event(v, `Full time: ${v.home} 2 — 1 ${v.away}.`); },
   ],
   noise(v) {
     if (typeof minute === "number" && minute < 90) minute += 1;
     drawScore(v);
-    const k = Object.keys(stats)[Math.floor(Scenario.random() * 5)];
-    stats[k][Scenario.random() < 0.5 ? 0 : 1] += 1;
-    if (k === "Possession") stats.Possession = [45 + Math.floor(Scenario.random() * 12), 0].map((x, i, a) => (i ? 100 - a[0] : x));
+    const k = Object.keys(stats)[Math.floor(Math.random() * 5)];
+    stats[k][Math.random() < 0.5 ? 0 : 1] += 1;
+    if (k === "Possession") stats.Possession = [45 + Math.floor(Math.random() * 12), 0].map((x, i, a) => (i ? 100 - a[0] : x));
     drawStats();
-    if (Scenario.random() < 0.25) {
-      const o = otherGames[Math.floor(Scenario.random() * otherGames.length)];
-      o.s[Scenario.random() < 0.5 ? 0 : 1] += 1;
+    if (Math.random() < 0.25) {
+      const o = otherGames[Math.floor(Math.random() * otherGames.length)];
+      o.s[Math.random() < 0.5 ? 0 : 1] += 1;
       drawOthers();
     }
     const lines = ["Long ball forward, cleared.", "Free kick in midfield.", "Shot blocked.", "Throw-in deep in the opposition half.", "Substitution warming up.", "Corner cleared at the near post."];
-    if (Scenario.random() < 0.5) feed("#commentary", lines[Math.floor(Scenario.random() * lines.length)]);
+    if (Math.random() < 0.5) feed("#commentary", lines[Math.floor(Math.random() * lines.length)]);
   },
+  noiseEvery: 5,
 });
 </script>
 </body>

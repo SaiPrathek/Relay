@@ -90,7 +90,7 @@ function setFocus(v, price, note, alertState) {
 Scenario.start({
   variants,
   setup(v) {
-    rows = names.map(([sym, name, p]) => ({ sym, name, open: p, last: p, lo: p, hi: p, vol: 1e6 + Scenario.random() * 9e6 }));
+    rows = names.map(([sym, name, p]) => ({ sym, name, open: p, last: p, lo: p, hi: p, vol: 1e6 + Math.random() * 9e6 }));
     focus = { sym: v.sym, name: v.name, open: v.open, last: v.open, lo: v.open, hi: v.open, vol: 4.2e6, mine: true };
     rows.splice(3, 0, focus);
     history = [v.open];
@@ -100,35 +100,28 @@ Scenario.start({
     $("#indices").innerHTML = "<tr><td>Composite</td><td>18,204.5</td></tr><tr><td>Tech 100</td><td>21,877.1</td></tr><tr><td>Small cap</td><td>2,118.9</td></tr>";
     draw(v);
   },
-  // Every key event changes the alert's state, so each is news about the followed stock.
   steps: [
-    (v) => (setFocus(v, v.alert * 0.991, `${v.sym} climbs toward $${v.alert}.`, "approaching — within 1%"),
-            { field: "Alert", value: "approaching — within 1%", importance: "important" }),
-    (v) => (setFocus(v, v.alert - v.alert * 0.0016, `${v.sym} approaches $${v.alert} resistance.`, "approaching — within 0.2%"),
-            { field: "Alert", value: "approaching — within 0.2%", importance: "important" }),
-    (v) => (setFocus(v, v.alert * 1.0011, `${v.sym} breaks above $${v.alert} on heavy volume.`, "TRIGGERED — crossed above"),
-            { field: "Alert", value: "TRIGGERED — crossed above", importance: "action" }),
-    (v) => (setFocus(v, v.alert * 0.9992, `${v.sym} slips back below $${v.alert}.`, "triggered earlier, now below"),
-            { field: "Alert", value: "triggered earlier, now below", importance: "important" }),
-    (v) => (setFocus(v, v.alert * 1.0009, `${v.sym} crosses above $${v.alert} again.`, "TRIGGERED again — crossed above"),
-            { field: "Alert", value: "TRIGGERED again — crossed above", importance: "action" }),
-    (v) => (setFocus(v, v.alert * 1.0004, `Session closed. ${v.sym} ends at $${fmt(v.alert * 1.0004)}.`, "market closed"),
-            { field: "Alert", value: "market closed", importance: "important" }),
+    (v) => setFocus(v, v.open * 1.004, null),
+    (v) => setFocus(v, v.alert - v.alert * 0.0016, `${v.sym} approaches $${v.alert} resistance.`),
+    (v) => setFocus(v, v.alert * 1.0011, `${v.sym} breaks above $${v.alert} on heavy volume.`, "TRIGGERED — crossed above"),
+    (v) => setFocus(v, v.alert * 0.9992, `${v.sym} slips back below $${v.alert}.`, "triggered earlier, now below"),
+    (v) => setFocus(v, v.alert * 1.0004, `Session closed. ${v.sym} ends at $${fmt(v.alert * 1.0004)}.`, "market closed"),
   ],
   noise(v) {
     rows.filter((r) => !r.mine).forEach((r) => {
-      r.last = Math.max(1, r.last * (1 + (Scenario.random() - 0.5) * 0.004));
-      r.hi = Math.max(r.hi, r.last); r.lo = Math.min(r.lo, r.last); r.vol += Scenario.random() * 2e5;
+      r.last = Math.max(1, r.last * (1 + (Math.random() - 0.5) * 0.004));
+      r.hi = Math.max(r.hi, r.last); r.lo = Math.min(r.lo, r.last); r.vol += Math.random() * 2e5;
     });
     // Small wiggles in the focused stock that stay on the same side of the alert.
-    const wiggle = focus.last * (1 + (Scenario.random() - 0.5) * 0.0006);
+    const wiggle = focus.last * (1 + (Math.random() - 0.5) * 0.0006);
     if ((wiggle >= v.alert) === (focus.last >= v.alert)) { focus.last = wiggle; history.push(wiggle); }
     draw(v);
-    if (Scenario.random() < 0.2) {
-      const r = rows[Math.floor(Scenario.random() * rows.length)];
-      feed("#news", `${r.sym}: analyst ${Scenario.random() < 0.5 ? "raises" : "trims"} price target.`);
+    if (Math.random() < 0.2) {
+      const r = rows[Math.floor(Math.random() * rows.length)];
+      feed("#news", `${r.sym}: analyst ${Math.random() < 0.5 ? "raises" : "trims"} price target.`);
     }
   },
+  noiseEvery: 4,
 });
 </script>
 </body>

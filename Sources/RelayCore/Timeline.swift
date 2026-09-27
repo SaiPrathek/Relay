@@ -13,9 +13,6 @@ public struct RelayUpdate: Identifiable, Codable, Equatable, Sendable {
     public var importance: Importance
     /// The field whose change leads this update, when there is one.
     public var field: String?
-    /// Seen in the thirty seconds before the user started tracking, and recovered
-    /// from the rolling buffer.
-    public var beforeTracking: Bool?
 
     public init(id: UUID = UUID(), at: Date, title: String, detail: String = "",
                 importance: Importance = .normal, field: String? = nil) {
@@ -107,12 +104,9 @@ public struct Timeline: Equatable, Sendable {
         updates.removeAll { $0.at < cutoff }
     }
 
-    /// Starts keeping everything. What the rolling buffer holds (the last thirty
-    /// seconds) is kept and marked as recovered from before tracking.
     public mutating func startTracking(at now: Date) {
         prune(now: now)
         trackingStartedAt = now
-        for i in updates.indices where updates[i].at < now { updates[i].beforeTracking = true }
     }
 
     /// Stops tracking and returns to the rolling buffer.

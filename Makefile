@@ -1,6 +1,6 @@
 # Relay developer commands. Run `make` for the list.
 .DEFAULT_GOAL := help
-.PHONY: help build test app install run deploy read render render-check check clean
+.PHONY: help build test app install run deploy read clean
 
 help:
 	@echo "make test     run the unit tests"
@@ -10,8 +10,6 @@ help:
 	@echo "make run      open the installed app"
 	@echo "make deploy   test, install and relaunch (the usual loop)"
 	@echo "make read     relay-read the saved dashboard screenshots with OCR (SHOTS=dir)"
-	@echo "make render   draw every screen offscreen to build/renders (no window, app not launched)"
-	@echo "make check    unit tests and render-check"
 	@echo "make clean    remove build output"
 
 build:
@@ -41,15 +39,6 @@ deploy: test install run
 SHOTS ?= shots
 read:
 	swift run relay-read --ocr $(wildcard $(SHOTS)/*.png)
-
-render:
-	swift run relay-render --out build/renders
-
-# Fails on a missing or blank render.
-render-check:
-	swift run relay-render --out build/renders --check
-
-check: test render-check
 
 clean:
 	rm -rf .build build

@@ -1,4 +1,3 @@
-import RelayCore
 import AppKit
 import ScreenCaptureKit
 
@@ -54,14 +53,15 @@ enum ScreenWatcher {
             throw CaptureError.permission
         }
         let own = Bundle.main.bundleIdentifier
+        let displays = content.displays.map(\.frame)
         return content.windows
             .filter { window in
-                guard window.windowLayer == 0, let app = window.owningApplication, app.bundleIdentifier != own else { return false }
-                // Stage Manager's side strip shows windows as small thumbnails off the display.
-                if window.isOnScreen, WatchTarget.onDisplay(window.frame) { return window.frame.width >= 240 && window.frame.height >= 160 }
-                // Off-screen windows are mostly untitled helpers; titled ones are real windows
-                // on another Space, full screen or in Stage Manager's side strip.
-                return !(window.title ?? "").isEmpty
+                guard window.windowLayer == 0, window.frame.width >= 240, window.frame.height >= 160,
+                      let app = window.owningApplication, app.bundleIdentifier != own else { return false }
+                if window.isOnScreen { return true }
+                // Off-screen windows are mostly hidden helpers; keep only titled full-screen ones.
+                let fullScreen = displays.contains { abs($0.width - window.frame.width) < 2 && abs($0.height - window.frame.height) < 2 }
+                return fullScreen && !(window.title ?? "").isEmpty
             }
             .sorted {
                 ($0.owningApplication?.applicationName ?? "", $0.title ?? "")
@@ -86,11 +86,9 @@ extension CGImage {
         return pixels
     }
 
-    /// JPEG for the vision model: the long side is limited to 1568 px for Claude, which
-    /// keeps small text legible, and 1024 px for the local model, whose reading time
-    /// grows with the number of image tokens.
-    func jpegForVision(backend: ReadingBackend = .claude) -> Data? {
-        let maxSide: CGFloat = backend == .local ? 1024 : 1568
+    /// JPEG with the long side limited to 1568 px, which keeps text legible to Claude.
+    func jpegForVision() -> Data? {
+        let maxSide: CGFloat = 1568
         let scale = min(1, maxSide / CGFloat(max(width, height)))
         let w = Int(CGFloat(width) * scale), h = Int(CGFloat(height) * scale)
         guard let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,

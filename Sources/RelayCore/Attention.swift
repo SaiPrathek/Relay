@@ -11,20 +11,6 @@ public enum SwitchMode: String, Codable, Sendable, CaseIterable {
     }
 }
 
-/// What made the view switch, so the user can be told (visibility of system status).
-public enum SwitchCause: String, Codable, Sendable {
-    case button, hotkey, camera
-
-    /// Completes "Switched because …".
-    public var reason: String {
-        switch self {
-        case .button: "you pressed Step away"
-        case .hotkey: "you pressed \(Shortcut.label)"
-        case .camera: "the camera didn't see you at the screen"
-        }
-    }
-}
-
 public enum AttentionChange: Equatable, Sendable {
     /// The large-text monitoring view should open.
     case leftScreen(at: Date)
@@ -92,13 +78,6 @@ public struct Attention: Equatable, Sendable {
     public mutating func toggle(now: Date) -> AttentionChange {
         if mode == .camera { override = true }
         return switchTo(monitoring: !monitoring, now: now)!
-    }
-
-    /// Seconds until the camera will switch to the away view, while it is waiting to be
-    /// sure the user has left; nil otherwise.
-    public func pendingLeave(now: Date) -> TimeInterval? {
-        guard mode == .camera, !override, !monitoring, candidate == true, let since = candidateAt else { return nil }
-        return max(0, Self.leaveDelay - now.timeIntervalSince(since))
     }
 
     /// Ends a manual hold so the camera decides again.
