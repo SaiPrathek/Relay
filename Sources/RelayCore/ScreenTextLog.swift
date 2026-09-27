@@ -22,6 +22,8 @@ public struct ScreenTextLog: Sendable {
         public var skipped: Int
         /// Text already on screen when recording started, or before the first model reading.
         public var isBaseline = false
+        /// Where each added line is (same order as `added`); not saved.
+        public var addedRects: [CGRect] = []
 
         public init(at: Date, added: [String], removed: [String], ticked: [String] = [], skipped: Int = 0) {
             self.at = at
@@ -65,6 +67,16 @@ public struct ScreenTextLog: Sendable {
     public static let tickWindow: TimeInterval = 30
     /// Until the first model reading, what is on screen counts as the starting state.
     public private(set) var baselineOpen = true
+    /// First words of the important facts' values ("phase" for "PHASE 2/5 Building"). A
+    /// new line that starts the same way is the next value of that fact, reported at once
+    /// instead of waiting for the model (a log that prints each phase on a new line).
+    public var anchors: Set<String> = []
+    /// Where the followed item's facts are (the learned field slots). A lone status word
+    /// ("Boarding") is urgent only there: elsewhere it is likely another row of a table.
+    public var focusRegions: [CGRect] = []
+    /// The last entry had an urgent word held back because it was outside the followed
+    /// item's place; the model should look at once rather than at its usual pace.
+    public private(set) var heldBack = false
 
     /// The same line is reported again only after this long, e.g. a second failure.
     public static let repeatAfter: TimeInterval = 120
@@ -142,6 +154,7 @@ public struct ScreenTextLog: Sendable {
         added.sort { ($0.rect.minY, $0.rect.minX) < ($1.rect.minY, $1.rect.minX) }
         var entry = Entry(at: date, added: added.map(\.text), removed: removed.map(\.text).sorted(), ticked: ticked, skipped: skipped)
         entry.isBaseline = baselineOpen
+        entry.addedRects = added.map(\.rect)
         if !entry.added.isEmpty {
             unread.append(Entry(at: date, added: entry.added, removed: []))
             // Bounded, in case the model is unavailable for a long time. The session file keeps everything.
@@ -158,13 +171,24 @@ public struct ScreenTextLog: Sendable {
         // be reported again after `repeatAfter` (a second failure of the same test).
         announced.removeAll { !$0.key.hasPrefix("@") && entry.at.timeIntervalSince($0.at) > Self.repeatAfter }
         var urgent: [(line: String, level: Importance)] = []
-        for line in entry.added {
-            let level = ChangeDetector.lineImportance(line)
+        heldBack = false
+        for (i, line) in entry.added.enumerated() {
+            var level = ChangeDetector.lineImportance(line)
+            if level == .normal, Self.anchor(line).map(anchors.contains) == true { level = .important }
             guard level != .normal else { continue }
+            // One or two words with no context: urgent only in the followed item's place.
+            let words = TextSimilarity.strippingTimestamp(line).split(whereSeparator: \.isWhitespace).count
+            if words <= 2, i < entry.addedRects.count {
+                let rect = entry.addedRects[i]
+                guard focusRegions.contains(where: { $0.insetBy(dx: -0.01, dy: -0.01).intersects(rect) }) else {
+                    heldBack = true
+                    continue
+                }
+            }
             // Compared without the timestamp and tolerating a misread character, but
             // keeping digits, so "Test 3 failed" and "Test 7 failed" are both reported.
             let key = Self.announceKey(line)
-            if announced.contains(where: { Self.sameAnnouncement($0.key, key) }) { continue }
+            if isAnnounced(key, at: entry.at) { continue }
             announced.append((key, entry.at))
             urgent.append((line, level))
         }
@@ -180,7 +204,7 @@ public struct ScreenTextLog: Sendable {
     public mutating func announce(_ line: String, at date: Date) -> Bool {
         let key = Self.announceKey(line)
         announced.removeAll { !$0.key.hasPrefix("@") && date.timeIntervalSince($0.at) > Self.repeatAfter }
-        guard !announced.contains(where: { Self.sameAnnouncement($0.key, key) }) else { return false }
+        guard !isAnnounced(key, at: date) else { return false }
         announced.append((key, date))
         return true
     }
@@ -205,6 +229,37 @@ public struct ScreenTextLog: Sendable {
         self = ScreenTextLog()
     }
 
+    /// The first word of a value, without a timestamp, when it can identify a fact: at
+    /// least three letters, and followed by more text ("PHASE 2/5 …", "Gate B18").
+    public static func anchor(_ value: String) -> String? {
+        let words = TextSimilarity.strippingTimestamp(value).split(whereSeparator: \.isWhitespace)
+        guard words.count >= 2, let first = words.first else { return nil }
+        let word = first.lowercased().filter(\.isLetter)
+        guard word.count >= 3, word.count == first.filter(\.isLetter).count, !Self.commonWords.contains(word) else { return nil }
+        return word
+    }
+
+    /// Drops the window's title bar: text in its top `band` (a fraction of the height)
+    /// that repeats the window title ("user — RelaySim — sleep ◂ run.sh — 120×30"). The
+    /// title is already known, and its process names and sizes are not facts (I-30).
+    public static func withoutTitleBar(_ boxes: [TextBox], title: String, band: CGFloat) -> [TextBox] {
+        let titleWords = Set(title.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
+        guard !titleWords.isEmpty else { return boxes }
+        return boxes.filter { box in
+            guard box.rect.maxY <= band * 1.2 else { return true }
+            let words = box.text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
+            guard !words.isEmpty else { return false }
+            return Double(words.filter(titleWords.contains).count) / Double(words.count) < 0.5
+        }
+    }
+
+    /// Anchors of a reading's important facts (by label: phase, status, gate…).
+    public static func anchors(for snapshot: Snapshot) -> Set<String> {
+        Set(snapshot.fields.filter { ChangeDetector.importance(label: $0.label, value: "") != .normal }.compactMap { anchor($0.value) })
+    }
+
+    static let commonWords: Set<String> = ["the", "and", "for", "with", "from", "this", "that", "your", "you", "are", "was", "not", "all"]
+
     // MARK: Lines
 
     static func key(_ line: String) -> String {
@@ -216,6 +271,19 @@ public struct ScreenTextLog: Sendable {
     public static func announceKey(_ line: String) -> String {
         let bare = TextSimilarity.strippingTimestamp(line)
         return bare == line ? TextSimilarity.key(bare) : "@" + TextSimilarity.key(line)
+    }
+
+    /// Already reported. A line with a timestamp and the same text without one (a log
+    /// line, and the model's copy of it as a field value) are the same when close in time.
+    func isAnnounced(_ key: String, at date: Date) -> Bool {
+        announced.contains { old in
+            if old.key.hasPrefix("@") != key.hasPrefix("@") {
+                guard date.timeIntervalSince(old.at) <= Self.repeatAfter else { return false }
+                let (stamped, plain) = old.key.hasPrefix("@") ? (old.key, key) : (key, old.key)
+                return Self.sameAnnouncement(String(stamped.dropFirst().drop { $0.isNumber }), plain)
+            }
+            return Self.sameAnnouncement(old.key, key)
+        }
     }
 
     /// The same announcement: nearly identical (a misread character), or one is a

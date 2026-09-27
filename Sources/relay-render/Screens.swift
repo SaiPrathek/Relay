@@ -10,6 +10,54 @@ enum Screens {
         monitorAndRecap(&renders)
         bar(&renders)
         studyAndSummary(&renders)
+        settingsAndHistory(&renders)
+    }
+
+    static func settingsAndHistory(_ renders: inout Renders) {
+        var values = SettingsValues()
+        values.backend = .local
+        let status = SettingsStatus(checking: false, localStatus: "Ready", screenAllowed: true, cameraAllowed: false)
+        for scheme in Offscreen.Scheme.allCases {
+            renders.add("settings-\(scheme.rawValue)", scheme: scheme,
+                        SettingsScreen(values: .constant(values), key: .constant(""), status: status, actions: SettingsActions())
+                            .background(Color(nsColor: .windowBackgroundColor)))
+        }
+        var claude = values
+        claude.backend = .claude
+        renders.add("settings-claude-light", scheme: .light,
+                    SettingsScreen(values: .constant(claude), key: .constant(""), status: SettingsStatus(hasAPIKey: true, screenAllowed: true),
+                                   actions: SettingsActions())
+                        .background(Color(nsColor: .windowBackgroundColor)))
+
+        let flights = Fixture.flights
+        let format = Fixture.format
+        let items = flights.timeline.updates.reversed().map { ChangeItem($0, time: format.clock($0.at), bookmarked: flights.bookmarked.contains($0.id)) }
+        let rows = [
+            HistoryState.SessionRow(id: "s1", window: "SkyPort · Departures", subtitle: "26 Sep 2026 at 14:02 · \(items.count) changes"),
+            HistoryState.SessionRow(id: "s2", window: "Claude Code — Refactor auth module", subtitle: "26 Sep 2026 at 15:43 · 22 changes"),
+        ]
+        let saved = items.filter(\.bookmarked).map { HistoryState.SavedItem(item: $0, sessionID: "s1", window: "SkyPort · Departures") }
+        let formats = [HistoryState.ExportChoice(id: "json", label: "JSON"), HistoryState.ExportChoice(id: "csv", label: "CSV")]
+        let detail = HistoryState.Detail(id: "s1", window: "SkyPort · Departures",
+                                         subtitle: "Google Chrome · 26 Sep 2026 at 14:02:10 · 4 min 22 s · P04, camera",
+                                         changes: items, snapshots: flights.store.history)
+        for scheme in Offscreen.Scheme.allCases {
+            renders.add("history-session-\(scheme.rawValue)", scheme: scheme, size: CGSize(width: 960, height: 620),
+                        HistoryScreen(state: HistoryState(sessions: rows, saved: saved, detail: detail, exportFormats: formats),
+                                      selection: .constant("s1"), tab: .constant(0), snapshotIndex: .constant(0),
+                                      compare: .constant(Lookback(seconds: 30)), actions: HistoryActions())
+                            .background(Color(nsColor: .windowBackgroundColor)))
+        }
+        renders.add("history-saved-light", scheme: .light, size: CGSize(width: 960, height: 620),
+                    HistoryScreen(state: HistoryState(sessions: rows, saved: saved, detail: nil, exportFormats: formats),
+                                  selection: .constant(HistoryState.savedID), tab: .constant(0), snapshotIndex: .constant(0),
+                                  compare: .constant(Lookback(seconds: 30)), actions: HistoryActions())
+                        .background(Color(nsColor: .windowBackgroundColor)))
+        renders.add("history-snapshots-light", scheme: .light, size: CGSize(width: 960, height: 620),
+                    HistoryScreen(state: HistoryState(sessions: rows, saved: saved, detail: detail, exportFormats: formats),
+                                  selection: .constant("s1"), tab: .constant(1), snapshotIndex: .constant(Double(max(0, flights.store.history.count - 1))),
+                                  compare: .constant(Lookback(seconds: 60)), actions: HistoryActions())
+                        .background(Color(nsColor: .windowBackgroundColor)))
     }
 
     static func monitorAndRecap(_ renders: inout Renders) {
@@ -84,6 +132,9 @@ enum Screens {
         paused.leaveIn = nil
         paused.held = true
         renders.add("bar-camera-paused-\(scheme.rawValue)", scheme: scheme, barView(paused))
+        var stopping = watching
+        stopping.stopIn = 3.4
+        renders.add("bar-stopping-\(scheme.rawValue)", scheme: scheme, barView(stopping))
     }
 
     }
@@ -99,6 +150,28 @@ enum Screens {
     ]
     let trial = KeystrokeTracker.Summary(text: "gate B18 now boarding", keystrokes: 19, suggestionsAccepted: 1, seconds: 5.2,
                                          wpm: 46.2, kspc: 0.90, errorRate: 0)
+    // The probe card: the correct answer from the scenario's key events since the last "noticed".
+    let session = [
+        StudyEntry(at: t.addingTimeInterval(40), participant: "P04", condition: "camera", source: "scenario", kind: "scenario-event",
+                   detail: #"{"field":"Status","value":"Delayed","index":1}"#),
+        StudyEntry(at: t.addingTimeInterval(52), participant: "P04", condition: "camera", source: "researcher", kind: "noticed-update", detail: ""),
+        StudyEntry(at: t.addingTimeInterval(100), participant: "P04", condition: "camera", source: "scenario", kind: "scenario-event",
+                   detail: #"{"field":"Gate","value":"B18","index":2}"#),
+        StudyEntry(at: t.addingTimeInterval(160), participant: "P04", condition: "camera", source: "scenario", kind: "scenario-event",
+                   detail: #"{"field":"Status","value":"Boarding","index":3}"#),
+        StudyEntry(at: t.addingTimeInterval(170), participant: "P04", condition: "camera", source: "researcher", kind: "probe", detail: ""),
+    ]
+    let probeState = StudyState.build(participant: "P04", condition: "camera", conditions: ["baseline", "manual", "camera"],
+                                      variants: ["A", "B", "C"], entries: studyLog, susAnswers: Array(repeating: 0, count: 10),
+                                      tlxRatings: Array(repeating: -1, count: 6), phraseIndex: 1, lastTrial: nil, error: nil,
+                                      session: session, likert: [6, 5, 0, 0, 0], format: Fixture.format)
+    for (name, section) in [("probe", 0), ("ratings", 4), ("tlx-blank", 3)] {
+        let bindings = StudyBindings(participant: .constant("P04"), condition: .constant("camera"), section: .constant(section),
+                                     answer: .constant(""), sus: .constant(Array(repeating: 0, count: 10)),
+                                     tlx: .constant(Array(repeating: -1, count: 6)), typed: .constant(""), likert: .constant([6, 5, 0, 0, 0]))
+        renders.add("study-\(name)-light", scheme: .light,
+                    StudyScreen(state: probeState, conditions: ["baseline", "manual", "camera"], bindings: bindings, actions: StudyActions()))
+    }
     for section in 0..<4 {
         let state = StudyState.build(participant: "P04", condition: "camera", conditions: ["baseline", "manual", "camera"],
                                      variants: ["A", "B", "C"], entries: studyLog, susAnswers: [4, 2, 5, 1, 4, 2, 5, 1, 4, 2],

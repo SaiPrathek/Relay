@@ -3,8 +3,10 @@
 
 Inputs:
   measures.csv  exported from the study console ("Export Measures CSV…"), one row per
-                participant x condition (see RelayCore/Study/StudyMeasures.swift)
-  study.jsonl   the study log, for SUS and NASA-TLX entries ("sus", "tlx")
+                participant x condition (see RelayCore/Study/StudyMeasures.swift). Time to
+                notice, misses and detection are anchored to the dashboards' key events.
+  study.jsonl   the study log, for SUS, NASA-TLX and the post-block Likert items
+                ("sus", "tlx", "likert")
 
 Tests, per dependent variable, across the within-subjects conditions:
   - descriptive statistics with 95% confidence intervals
@@ -29,49 +31,83 @@ from scipy import stats
 CONDITIONS = ["baseline", "manual", "camera"]
 MEASURES = {
     "time_to_notice_s": "Time to notice (s)",
+    "miss_rate": "Missed key events (rate)",
     "resumption_lag_s": "Resumption lag (s)",
-    "switch_latency_s": "Switch latency (s)",
+    "probe_accuracy": "Understanding: probe accuracy",
+    "detection_rate": "Relay detection rate",
+    "detection_latency_s": "Relay detection latency (s)",
+    "precision": "Relay report precision",
+    "switch_latency_s": "Camera switch latency (s)",
     "false_switch_rate": "False-switch rate",
     "recap_dwell_s": "Recap dwell (s)",
     "sus": "SUS score",
     "tlx": "NASA-TLX (raw)",
+    "trust": "Trust (1-7)",
+    "control": "Sense of control (1-7)",
+    "privacy": "Privacy comfort (1-7)",
+    "convenience": "Convenience (1-7)",
+    "reliability": "Perceived reliability (1-7)",
 }
+LIKERT = ["trust", "control", "privacy", "convenience", "reliability"]
 
 
 def questionnaires(log_path):
+    """SUS, raw NASA-TLX and the post-block Likert items from the study log."""
     rows = []
+    cols = ["participant", "condition", "sus", "tlx"] + LIKERT
     if not log_path or not os.path.exists(log_path):
-        return pd.DataFrame(columns=["participant", "condition", "sus", "tlx"])
+        return pd.DataFrame(columns=cols)
     with open(log_path) as f:
         for line in f:
             try:
                 e = json.loads(line)
             except json.JSONDecodeError:
                 continue
+            row = {"participant": e.get("participant"), "condition": e.get("condition")}
             m = re.search(r"(?:score|raw)=([\d.]+)", e.get("detail", ""))
             if e.get("kind") in ("sus", "tlx") and m:
-                rows.append({"participant": e["participant"], "condition": e["condition"], e["kind"]: float(m.group(1))})
+                row[e["kind"]] = float(m.group(1))
+                rows.append(row)
+            elif e.get("kind") == "likert":
+                # detail: "trust=6 control=5 privacy=4 convenience=6 reliability=5"
+                for k, v in re.findall(r"(\w+)=(\d)", e.get("detail", "")):
+                    if k in LIKERT:
+                        row[k] = float(v)
+                rows.append(row)
     if not rows:
-        return pd.DataFrame(columns=["participant", "condition", "sus", "tlx"])
+        return pd.DataFrame(columns=cols)
     return pd.DataFrame(rows).groupby(["participant", "condition"], as_index=False).last()
 
 
 def synthetic(n=12, seed=518):
-    """Plausible fake data for checking the pipeline. Never report these numbers."""
+    """Plausible fake data with the same columns and gaps real logs have (baseline has no
+    Relay detections, switches or recaps). For checking the pipeline; never report these."""
     rng = np.random.default_rng(seed)
-    effects = {"baseline": (9.0, 14.0, np.nan, 0.0, 68, 55), "manual": (4.0, 7.0, 1.0, 0.02, 76, 45),
-               "camera": (3.5, 6.0, 3.2, 0.12, 72, 42)}
+    # notice, miss, lag, probe, detect, switch, fsr, sus, tlx
+    effects = {"baseline": (19.0, 0.35, 14.0, 0.55, np.nan, np.nan, np.nan, 68, 55),
+               "manual": (6.0, 0.10, 7.0, 0.80, 0.9, np.nan, np.nan, 76, 45),
+               "camera": (5.0, 0.08, 6.0, 0.82, 0.9, 3.2, 0.12, 72, 42)}
     rows = []
     for p in range(1, n + 1):
         skill = rng.normal(0, 1)
-        for c, (notice, lag, switch, fsr, sus, tlx) in effects.items():
-            rows.append({"participant": f"P{p:02d}", "condition": c,
-                         "time_to_notice_s": max(0.5, notice + skill + rng.normal(0, 1.5)),
-                         "resumption_lag_s": max(1, lag + skill + rng.normal(0, 2)),
-                         "switch_latency_s": np.nan if np.isnan(switch) else max(0.2, switch + rng.normal(0, 0.6)),
-                         "false_switch_rate": min(1, max(0, fsr + rng.normal(0, 0.03))),
-                         "recap_dwell_s": np.nan if c == "baseline" else max(1, 6 + rng.normal(0, 2)),
-                         "sus": min(100, max(0, sus + rng.normal(0, 8))), "tlx": min(100, max(0, tlx + rng.normal(0, 8)))})
+        for c, (notice, miss, lag, probe, detect, switch, fsr, sus, tlx) in effects.items():
+            relay = c != "baseline"
+            row = {"participant": f"P{p:02d}", "condition": c, "scenario_events": 6,
+                   "time_to_notice_s": max(0.5, notice + 2 * skill + rng.normal(0, 3)),
+                   "miss_rate": min(1, max(0, miss + rng.normal(0, 0.08))),
+                   "resumption_lag_s": max(1, lag + skill + rng.normal(0, 2)),
+                   "probe_accuracy": min(1, max(0, probe + rng.normal(0, 0.12))),
+                   "detection_rate": min(1, max(0, detect + rng.normal(0, 0.06))) if relay else np.nan,
+                   "detection_latency_s": max(0.5, 4 + rng.normal(0, 2)) if relay else np.nan,
+                   "precision": min(1, max(0, 0.8 + rng.normal(0, 0.08))) if relay else np.nan,
+                   "switch_latency_s": np.nan if np.isnan(switch) else max(0.2, switch + rng.normal(0, 0.6)),
+                   "false_switch_rate": np.nan if np.isnan(fsr) else min(1, max(0, fsr + rng.normal(0, 0.05))),
+                   "recap_dwell_s": max(1, 6 + rng.normal(0, 2)) if relay else np.nan,
+                   "sus": min(100, max(0, sus + rng.normal(0, 8))), "tlx": min(100, max(0, tlx + rng.normal(0, 8)))}
+            for k in LIKERT:
+                base = {"baseline": 4, "manual": 5.5, "camera": 5.0}[c] - (0.8 if k == "privacy" and c == "camera" else 0)
+                row[k] = float(min(7, max(1, round(base + rng.normal(0, 1)))))
+            rows.append(row)
     return pd.DataFrame(rows)
 
 

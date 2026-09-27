@@ -65,8 +65,21 @@ A working list. Move items into the paper outline once they are settled, and del
 
 ## Open questions and risks
 
-- The pre-roll semantics changed (I-14): recording now starts when a window is chosen. Decide how the paper describes the 30-second history.
+- The pre-roll semantics were restored (I-28): choosing a window starts standby, which keeps 30 s in memory, and Start keeps them. The paper can describe the 30-second history as the abstract does.
 - Covered windows stop drawing (confirmed, I-18). This is mitigated by the 3-point strip. Check that it holds on study machines, including other browsers and full-screen windows.
+- Hidden windows are not drawn at all (Stage Manager's strip, other Spaces; I-30). Relay now warns, but the study machine should have Stage Manager off, and the protocol should say the dashboard stays on screen.
+- Model latency, not text reading, limits detection (I-30: 20–44 s per reading under load). Worth measuring:
+  - latency with nothing else running;
+  - a smaller model;
+  - Claude as the backend.
+
+  A figure could plot detection within 30 s against model latency.
 - Price and ticker updates are noisy. Should the importance rules or the large view filter them?
 - The simulated dashboards threaten external validity. Consider one real page, such as a live flight tracker, as a demonstration.
 - Everything was measured on one machine and one model. Note this as a limitation, and test at least one other model size if there is time.
+
+## Paper angles from the live runs (I-30)
+
+- **Ground truth from the stimulus.** The dashboards report their own key events to the logger, so every measure (time to notice, misses, Relay's detection and precision) is anchored to what actually happened on screen, in every condition including the baseline. The method section can present this as a reusable way to evaluate attention-support tools.
+- **Where screen understanding fails in the wild:** hidden windows, decoy rows in tables, title bars, busy pages that look like navigation, and a slow model that makes the fast path learn stale positions. A taxonomy table with one example and one fix each would be a strong contribution for an HCI audience.
+- **Honest state as a design principle:** say when Relay cannot see ("hidden", "not updating"), rather than showing a confident but stale view. This links to trust calibration (Lee & See, 2004).

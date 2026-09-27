@@ -4,7 +4,7 @@ import ScreenCaptureKit
 
 /// Something the user needs to know or fix, shown under the control bar.
 struct Problem: Equatable {
-    enum Fix: Equatable { case screenPermission, cameraPermission, settings, chooseWindow }
+    enum Fix: Equatable { case screenPermission, cameraPermission, settings, chooseWindow, showWindow }
     var message: String
     var fix: Fix?
 }
@@ -47,6 +47,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var watchingSince: Date?
     /// Optional hint for the model, e.g. "Flight RA 218" or "ACME above $185".
     @Published var focus = ""
+    /// Stop can be undone until then; reading continues meanwhile, so nothing is missed.
+    @Published private(set) var stoppingAt: Date?
+    private var stopTask: Task<Void, Never>?
+    static let stopUndoSeconds: TimeInterval = 5
 
     let settings = Settings()
     let study = StudyLog()
@@ -59,6 +63,8 @@ final class AppModel: ObservableObject {
     /// The watched window moved to another Space or was hidden (false), or came back.
     var onTargetVisibilityChanged: ((Bool) -> Void)?
     private var targetOnScreen = true
+    private var targetVisibility = WatchTarget.Visibility.visible
+    private var hiddenSince: Date?
     var onSessionEnded: ((SessionSummary) -> Void)?
 
     private let camera = CameraPresence()
@@ -123,7 +129,7 @@ final class AppModel: ObservableObject {
     /// seconds are kept, in memory. Start (or the first Step away) begins tracking and
     /// keeps those thirty seconds. A session already tracking is saved first.
     func watch(_ window: SCWindow) {
-        if isRecording { stop() }
+        if isRecording { stopNow() }
         generation += 1
         target = WatchTarget(window)
         let now = Date()
@@ -146,6 +152,9 @@ final class AppModel: ObservableObject {
         lastScreenChangeAt = nil
         lastReadSource = nil
         problem = nil
+        targetVisibility = .visible
+        targetOnScreen = true
+        hiddenSince = nil
         study.log("watch", target!.appName)
         startStream(window)
         if attention.mode == .camera { startCamera() }
@@ -165,9 +174,36 @@ final class AppModel: ObservableObject {
         study.log("tracking-start", "mode=\(attention.mode.rawValue); session=\(sessions.current?.id ?? ""); recovered=\(recovered.count)")
     }
 
-    /// Stop on the bar: ends and saves the session, then shows its summary. In standby
-    /// nothing was saved, so it just stops watching.
+    /// Stop on the bar: after a few seconds in which it can be undone, ends and saves the
+    /// session and shows its summary. Pressing Stop again stops at once.
     func stop() {
+        guard isRecording else { return }
+        guard stoppingAt == nil else { return stopNow() }
+        stoppingAt = Date().addingTimeInterval(Self.stopUndoSeconds)
+        study.log("stop-pending", "")
+        let owner = generation
+        stopTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.stopUndoSeconds))
+            guard let self, !Task.isCancelled, self.generation == owner, self.stoppingAt != nil else { return }
+            self.stopNow()
+        }
+    }
+
+    func undoStop() {
+        guard stoppingAt != nil else { return }
+        cancelPendingStop()
+        study.log("stop-undone", "")
+    }
+
+    private func cancelPendingStop() {
+        stopTask?.cancel()
+        stopTask = nil
+        stoppingAt = nil
+    }
+
+    /// Ends and saves the session and shows its summary. In standby nothing was saved,
+    /// so it just stops watching.
+    func stopNow() {
         let info = endSession()
         if let info { onSessionEnded?(SessionSummary(info: info, updates: timeline.updates)) }
         timeline.reset()
@@ -184,6 +220,7 @@ final class AppModel: ObservableObject {
     @discardableResult
     private func endSession() -> SessionInfo? {
         guard target != nil else { return nil }
+        cancelPendingStop()
         generation += 1
         modelTask?.cancel()
         modelTask = nil
@@ -192,7 +229,7 @@ final class AppModel: ObservableObject {
         cameraFacing = nil
         presence.reset()
         attention.reset()
-        setRecap(nil)
+        setRecap(nil, reason: "stopped")
         stream?.stop()
         stream = nil
         ticker?.cancel()
@@ -207,6 +244,33 @@ final class AppModel: ObservableObject {
         watchingSince = nil
         switchCause = nil
         return info
+    }
+
+    /// macOS does not draw a hidden window (another Space, minimised, Stage Manager's
+    /// strip), and many apps stop drawing a fully covered one, so Relay would miss
+    /// changes silently. Say so, and offer to bring the window back (I-30).
+    private func targetVisibilityChanged(_ visibility: WatchTarget.Visibility, target: WatchTarget) {
+        let old = targetVisibility
+        targetVisibility = visibility
+        // Relay's own away view covers the window on purpose and leaves a strip of it showing.
+        if visibility == .visible {
+            if let since = hiddenSince { study.log("window-visible", "hidden for \(Int(Date().timeIntervalSince(since))) s") }
+            hiddenSince = nil
+            if problem?.fix == .showWindow { problem = nil }
+            return
+        }
+        if old == .visible { hiddenSince = Date() }
+        study.log("window-\(visibility == .hidden ? "hidden" : "covered")", target.displayName)
+        problem = Problem(message: visibility == .hidden
+            ? "“\(target.displayName)” is minimised, on another Space or in Stage Manager's side strip, so macOS isn't drawing it and Relay can't see changes. Keep it on screen; a sliver is enough."
+            : "“\(target.displayName)” is completely covered, and apps often stop updating hidden windows. Leave a sliver of it showing.",
+            fix: .showWindow)
+    }
+
+    /// Brings the watched window's app forward (in Stage Manager, its stage).
+    func showTargetWindow() {
+        guard let target, let pid = WatchTarget.ownerPID(target.windowID) else { return }
+        NSRunningApplication(processIdentifier: pid)?.activate()
     }
 
     /// A new focus changes what matters: read the window again soon.
@@ -313,12 +377,16 @@ final class AppModel: ObservableObject {
             if let frame = WatchTarget.currentFrame(of: target.windowID), frame != target.frame {
                 self.target?.frame = frame
                 onTargetFrameChanged?()
+                // Capture at the window's real size again, e.g. after it leaves Stage Manager's strip.
+                if frame.size != target.frame.size, WatchTarget.onDisplay(frame) { stream?.update(size: frame.size, fps: settings.sampleRate) }
             }
-            let visible = WatchTarget.isOnScreen(target.windowID)
+            let visibility = WatchTarget.visibility(target.windowID)
+            let visible = visibility != .hidden
             if visible != targetOnScreen {
                 targetOnScreen = visible
                 onTargetVisibilityChanged?(visible)
             }
+            if visibility != targetVisibility { targetVisibilityChanged(visibility, target: target) }
             if trigger.config != settings.triggerConfig { trigger.config = settings.triggerConfig }
             // A new sample rate applies to the running stream, not only the next session.
             if settings.sampleRate != streamRate, let size = WatchTarget.currentFrame(of: target.windowID)?.size {
@@ -336,9 +404,23 @@ final class AppModel: ObservableObject {
         if trigger.settled != loggedSettles {
             loggedSettles = trigger.settled
             if let reason = trigger.lastSettleReason, reason == .layout {
-                // Scrolled or navigated: the slots may now sit over different lines.
-                layoutStale = true
-                Diagnostics.log("trigger \(reason.rawValue): \(trigger.lastSettle)")
+                // A big change: scrolled or navigated, or only a busy page redrawing (the
+                // markets page redraws most of itself every few seconds). A field anchored
+                // by the text around it or on its row fails safely if it moved, so it keeps
+                // being read; only unanchored fields wait for the model to find them (I-30).
+                let unanchored = layout.slots.filter {
+                    $0.value.prefix.trimmingCharacters(in: .whitespaces).isEmpty && $0.value.neighbours.isEmpty
+                }.map(\.key)
+                if unanchored.count == layout.slots.count {
+                    layoutStale = true
+                } else {
+                    for key in unanchored { layout.remove(key) }
+                    fieldsLocated = layout.slots.count
+                    trigger.setRegions(layout.regions)
+                    textLog.focusRegions = layout.regions
+                    if textBusy { textWanted = true } else { Task { await readText() } }
+                }
+                Diagnostics.log("trigger \(reason.rawValue): \(trigger.lastSettle); kept \(layout.slots.count - (layoutStale ? layout.slots.count : 0)) anchored fields")
             }
         }
         if let reason = read?.model, !reading, latest != nil {
@@ -351,6 +433,13 @@ final class AppModel: ObservableObject {
 
     /// Reads the text of every changed frame, in order, into the text log. Text
     /// recognition takes about 0.2 s, so at 2 frames a second the queue stays short.
+    /// The watched window's title and its title bar's height as a fraction of the window
+    /// (a standard 28 pt title bar), for leaving the title bar out of what is read.
+    private var titleBar: (String, CGFloat) {
+        guard let target else { return ("", 0) }
+        return (target.title, 28 / max(target.frame.height, 100))
+    }
+
     private func readLines(_ frame: WindowStream.Frame) {
         guard linesPending < 20 else {
             linesSkipped += 1
@@ -360,8 +449,9 @@ final class AppModel: ObservableObject {
         // Frames waiting in the queue would hold the stream's few buffers, so copy them.
         let queued = linesPending > 2 ? frame.copied() : frame
         let gen = generation
+        let (title, band) = titleBar
         lineQueue.async { [weak self] in
-            let boxes = queued.map { try? TextReader.read($0.buffer) } ?? nil
+            let boxes = (queued.map { try? TextReader.read($0.buffer) } ?? nil).map { ScreenTextLog.withoutTitleBar($0, title: title, band: band) }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated { self?.linesRead(boxes, at: frame.at, generation: gen) }
             }
@@ -389,7 +479,7 @@ final class AppModel: ObservableObject {
         }
         // The model reads everything that appeared; urgent lines are read at once.
         // Ticking counters are logged but do not wake it.
-        if !entry.added.isEmpty, !entry.isBaseline { trigger.requestModel(updates.isEmpty ? .content : .check) }
+        if !entry.added.isEmpty, !entry.isBaseline { trigger.requestModel(updates.isEmpty && !textLog.heldBack ? .content : .check) }
     }
 
     /// Re-reads the known fields with on-device text recognition.
@@ -418,6 +508,7 @@ final class AppModel: ObservableObject {
                 for key in lost { layout.remove(key); slotFailures[key] = nil }
                 fieldsLocated = layout.slots.count
                 trigger.setRegions(layout.regions)
+                textLog.focusRegions = layout.regions
                 trigger.requestModel(.check)
             }
             textFailures = result.failed.isEmpty ? 0 : textFailures + 1
@@ -455,8 +546,13 @@ final class AppModel: ObservableObject {
         let at = frame.at
         let backend = settings.backend
         // Image work happens off the main thread, and the frame's buffer is released early.
+        let band = titleBar.1
         guard let prepared = await Task.detached(priority: .userInitiated, operation: { () -> (CGImage, [UInt8], Data)? in
-            guard let image = frame.image(), let jpeg = image.jpegForVision(backend: backend) else { return nil }
+            // The model does not see the title bar (the window title is in the prompt).
+            guard let image = frame.image() else { return nil }
+            let top = Int(CGFloat(image.height) * band)
+            let body = image.cropping(to: CGRect(x: 0, y: top, width: image.width, height: image.height - top)) ?? image
+            guard let jpeg = body.jpegForVision(backend: backend) else { return nil }
             return (image, image.thumbnail(), jpeg)
         }).value, gen == generation else { return }
         let (image, thumbnail, jpeg) = prepared
@@ -472,7 +568,10 @@ final class AppModel: ObservableObject {
         framesChanged = 0
         // The same frame's text, numbered in the prompt so the model copies values exactly
         // and says where each one is.
-        let text = await Task.detached(priority: .userInitiated) { (try? TextReader.read(image)) ?? [] }.value
+        let title = titleBar.0
+        let text = await Task.detached(priority: .userInitiated) {
+            ScreenTextLog.withoutTitleBar((try? TextReader.read(image)) ?? [], title: title, band: band)
+        }.value
         let screen = ScreenTextLog.lines(text)
         do {
             let observation = try await ScreenReader.observe(
@@ -483,6 +582,9 @@ final class AppModel: ObservableObject {
             gate.markSent(thumbnail, now: at)
             if let last = recent.last { textLog.markRead(through: last.at) }
             let first = store.current == nil
+            // Text reads already committed something newer than this frame: the model's
+            // headline describes an older screen, so a headline-only change is stale.
+            let newerText = store.current.map { $0.source == .text && $0.at > at } ?? false
             var commit = store.commitModel(observation.snapshot(at: at), described: observation.changes,
                                            onScreen: screen.map(\.text))
             if first {
@@ -490,7 +592,19 @@ final class AppModel: ObservableObject {
                 commit.updates = commit.updates.map { var u = $0; u.importance = .normal; return u }
                 textLog.closeBaseline()
             }
-            // Lines the model says came and went and matter, unless already reported.
+            if newerText { commit.updates.removeAll { $0.field == nil } }
+            // A field change whose new value the text log already reported (a new line
+            // starting with the field's anchor) is not reported twice.
+            if !first {
+                commit.updates.removeAll { update in
+                    // Only a distinctive value (a log line), never a short one such as
+                    // "Boarding", which may have been announced for another row.
+                    guard let field = update.field, let value = commit.current.value(for: field), value.count >= 12 else { return false }
+                    return !textLog.announce(value, at: at)
+                }
+            }
+            // Lines the model says came and went and matter, unless already reported
+            // (including as a field's new value just above).
             if !first {
                 for event in observation.events where event.importance != .normal && textLog.announce(event.text, at: at) {
                     commit.updates.append(RelayUpdate(at: at, title: TextSimilarity.strippingTimestamp(event.text),
@@ -499,21 +613,30 @@ final class AppModel: ObservableObject {
             }
             publish(commit)
             // Locate the fields as they appeared in this frame, for fast text reads, starting
-            // from the screen line the model named for each.
+            // from the screen line the model named for each. The values are the model's own
+            // for this frame: text reads may already have committed newer values, which are
+            // not in this (older) frame, and searching for them found nothing (I-30).
+            let seen = observation.fields.map { f -> StatusField in
+                let key = ChangeDetector.key(f.label)
+                let label = commit.current.fields.first { ChangeDetector.key($0.label) == key }?.label
+                    ?? commit.current.fields.first { Layout.normalize($0.value) == Layout.normalize(f.value) }?.label ?? f.label
+                return StatusField(label: label, value: f.value)
+            }
             var hints: [String: CGRect] = [:]
-            for (field, line) in zip(commit.current.fields, observation.fieldLines) {
+            for (field, line) in zip(seen, observation.fieldLines) {
                 if let line, line <= screen.count { hints[ChangeDetector.key(field.label)] = screen[line - 1].rect }
             }
-            layout = Layout.learn(fields: commit.current.fields, text: text, previous: layout, hints: hints)
+            layout = Layout.learn(fields: seen, text: text, previous: layout, hints: hints)
             layoutStale = false
             slotFailures = [:]
             fieldsLocated = layout.slots.count
             trigger.setRegions(layout.regions)
+            textLog.focusRegions = layout.regions
             textFailures = 0
             Diagnostics.log(String(format: "model read (%@) %.1f s, %d/%d fields located, %d changed frames since last",
                                    reason.rawValue, Date().timeIntervalSince(started), layout.slots.count,
                                    observation.fields.count, changedFrames))
-            if problem?.fix != .cameraPermission, problem?.fix != .chooseWindow { problem = nil }
+            if ![.cameraPermission, .chooseWindow, .showWindow].contains(problem?.fix) { problem = nil }
         } catch {
             guard gen == generation, !Task.isCancelled else { return }
             var fix: Problem.Fix?
@@ -527,6 +650,13 @@ final class AppModel: ObservableObject {
     }
 
     private func publish(_ commit: SnapshotStore.Commit) {
+        textLog.anchors = ScreenTextLog.anchors(for: commit.current)
+        // What text reads report is registered too, so the model's events do not repeat it.
+        if commit.current.source == .text {
+            for update in commit.updates {
+                if let field = update.field, let value = commit.current.value(for: field) { _ = textLog.announce(value, at: update.at) }
+            }
+        }
         timeline.setSnapshot(commit.current)
         sessions.record(commit.current)
         lastReadAt = Date()
@@ -556,6 +686,14 @@ final class AppModel: ObservableObject {
             problem = Problem(message: "Choose a window to watch first.", fix: .chooseWindow)
             return
         }
+        // Baseline condition: the participant has no Relay views; Relay only reads and logs.
+        if study.isBaseline {
+            if !timeline.isTracking { startTracking() }
+            study.log("baseline-toggle-ignored", cause.rawValue)
+            return
+        }
+        // Stepping away means the user still wants this window tracked.
+        if stoppingAt != nil { undoStop() }
         if !monitoring, !timeline.isTracking { startTracking() }
         var a = attention
         let change = a.toggle(now: Date())
@@ -586,10 +724,7 @@ final class AppModel: ObservableObject {
     }
 
     func dismissRecap() {
-        if let shown = recapShownAt {
-            study.log("recap-dismissed", String(format: "visible=%.1fs", Date().timeIntervalSince(shown)))
-        }
-        setRecap(nil)
+        setRecap(nil, reason: "closed")
     }
 
     private func startCamera() {
@@ -641,7 +776,7 @@ final class AppModel: ObservableObject {
         switchCause = cause
         switch change {
         case .leftScreen:
-            setRecap(nil)
+            setRecap(nil, reason: "stepped-away")
             onMonitoringChanged?(true)
             study.log("monitor-on", cause.rawValue)
         case let .returned(awayAt, at):
@@ -653,7 +788,12 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func setRecap(_ recap: Recap?) {
+    /// Every way a recap goes away (closed, stepping away again, Stop, a new recap) logs
+    /// how long it was visible, so recap dwell is complete in the study log.
+    private func setRecap(_ recap: Recap?, reason: String = "replaced") {
+        if let shown = recapShownAt {
+            study.log("recap-dismissed", String(format: "visible=%.1fs", Date().timeIntervalSince(shown)) + " " + reason)
+        }
         self.recap = recap
         recapShownAt = recap == nil ? nil : Date()
         onRecapChanged?(recap)

@@ -33,6 +33,11 @@ public struct FieldSlot: Codable, Equatable, Sendable {
     /// The widest gap between the words of the value when learned; wider gaps on a
     /// later read mean a neighbouring column has slid into the slot.
     public var maxGap: CGFloat = 0
+    /// Other text on the value's line (a row's key such as "18:40 RA 218", or a "Status"
+    /// label), for a value that fills its own box and so has no prefix; other fields'
+    /// values are left out, since they change. If a later read finds none of it on the
+    /// same line, the page has moved and the line is another row.
+    public var neighbours: [String] = []
 }
 
 /// The fields of the watched window, located on screen. Learned from each vision
@@ -66,6 +71,9 @@ public struct Layout: Equatable, Sendable {
                 layout.slots[ChangeDetector.key(field.label)] = slot
             }
         }
+        // Other fields' values change, so they cannot anchor a row.
+        let values = Set(fields.map { normalize($0.value) })
+        for key in layout.slots.keys { layout.slots[key]?.neighbours.removeAll { values.contains($0) } }
         return layout
     }
 
@@ -89,6 +97,13 @@ public struct Layout: Equatable, Sendable {
             if !p.isEmpty, !raw.lowercased().hasPrefix(p.lowercased()) {
                 values[key] = .some(nil)
                 continue
+            }
+            if !slot.neighbours.isEmpty, let first = group.first {
+                let line = text.filter { abs($0.rect.midY - first.rect.midY) <= first.rect.height * 0.5 }
+                if !line.contains(where: { slot.neighbours.contains(Self.normalize($0.text)) }) {
+                    values[key] = .some(nil)
+                    continue
+                }
             }
             raw = Self.strip(raw, prefix: slot.prefix, suffix: slot.suffix)
             values[key] = raw.isEmpty || !Self.sameShape(raw, as: slot.value) || !Self.plausible(raw, as: slot.value)
@@ -172,9 +187,15 @@ public struct Layout: Equatable, Sendable {
         let box = chosen.run.map(\.rect).reduce(chosen.run[0].rect) { $0.union($1) }
         let (prefix, suffix) = chosen.exact ? ("", "") : affixes(of: chosen.joined, around: field.value)
         let gaps = zip(chosen.run, chosen.run.dropFirst()).map { $1.rect.minX - $0.rect.maxX }
+        // A value alone in its box is anchored to the other text on its line instead.
+        var neighbours: [String] = []
+        if prefix.trimmingCharacters(in: .whitespaces).isEmpty {
+            neighbours = chosen.line.indices.filter { !chosen.range.contains($0) }.map { normalize(chosen.line[$0].text) }
+                .filter { $0.count >= 2 }
+        }
         return FieldSlot(label: field.label, value: field.value, box: box,
                          slot: slot(for: box, range: chosen.range, line: chosen.line),
-                         prefix: prefix, suffix: suffix, maxGap: max(0, gaps.max() ?? 0))
+                         prefix: prefix, suffix: suffix, maxGap: max(0, gaps.max() ?? 0), neighbours: neighbours)
     }
 
     /// Widens the value's box sideways up to its neighbours on the same line, and a

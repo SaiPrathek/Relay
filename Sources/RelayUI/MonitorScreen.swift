@@ -73,7 +73,7 @@ public struct MonitorScreen: View {
             Button(action: onReturn) {
                 HStack(spacing: 8) {
                     Text("I'm back")
-                    Text("⌥⇧R").font(.system(size: 13, weight: .medium)).opacity(0.8)
+                    Text(Shortcut.label).font(.system(size: 13, weight: .medium)).opacity(0.8)
                 }
             }
             .buttonStyle(PrimaryButtonStyle(height: 48))

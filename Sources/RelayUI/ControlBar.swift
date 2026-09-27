@@ -10,6 +10,7 @@ public struct ControlBarActions {
     public var resume: () -> Void
     public var setLookback: (Lookback) -> Void
     public var stop: () -> Void
+    public var undoStop: () -> Void
     /// Starts tracking from standby, keeping the last thirty seconds.
     public var start: () -> Void
     public var editFocus: () -> Void
@@ -20,6 +21,7 @@ public struct ControlBarActions {
     public init(chooseWindow: @escaping () -> Void = {}, toggleAway: @escaping () -> Void = {},
                 setMode: @escaping (SwitchMode) -> Void = { _ in }, resume: @escaping () -> Void = {},
                 setLookback: @escaping (Lookback) -> Void = { _ in }, stop: @escaping () -> Void = {},
+                undoStop: @escaping () -> Void = {},
                 start: @escaping () -> Void = {},
                 editFocus: @escaping () -> Void = {}, menu: @escaping (String) -> Void = { _ in },
                 fix: @escaping () -> Void = {}, dismissProblem: @escaping () -> Void = {}) {
@@ -29,6 +31,7 @@ public struct ControlBarActions {
         self.resume = resume
         self.setLookback = setLookback
         self.stop = stop
+        self.undoStop = undoStop
         self.start = start
         self.editFocus = editFocus
         self.menu = menu
@@ -67,12 +70,17 @@ public struct ControlBar<Grip: View, Focus: View>: View {
                     barButton("Resume", symbol: "play.circle", help: "Camera switching is on hold. Resume it.", action: actions.resume)
                 }
                 lookbackMenu.relayTarget("lookback")
-                if state.recording, !state.tracking {
+                if state.recording, !state.tracking, !state.stopping {
                     barButton("Start", symbol: "record.circle", tint: .red,
                               help: "Start tracking. The last 30 seconds Relay already saw are kept.", action: actions.start)
                         .relayTarget("start")
                 }
-                if state.recording {
+                if state.stopping {
+                    Spacer().frame(width: 6)
+                    barButton("Undo", symbol: "arrow.uturn.backward.circle", tint: .accentColor,
+                              help: "Keep tracking. Nothing was missed while stopping.", action: actions.undoStop)
+                        .relayTarget("undoStop")
+                } else if state.recording {
                     // Set apart from its neighbours: stopping ends the session.
                     Spacer().frame(width: 6)
                     barButton("Stop", symbol: "stop.circle", tint: .secondary,
@@ -171,7 +179,7 @@ public struct ControlBar<Grip: View, Focus: View>: View {
                 Image(systemName: state.away ? "arrow.uturn.backward" : "figure.walk.departure").scaledFont(15)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(state.away ? "I'm back" : "Step away").scaledFont(13, weight: .semibold)
-                    Text("⌥⇧R").scaledFont(10).opacity(0.75)
+                    Text(Shortcut.label).scaledFont(10).opacity(0.75)
                 }
             }
             .padding(.horizontal, 14)
@@ -182,15 +190,15 @@ public struct ControlBar<Grip: View, Focus: View>: View {
         }
         .buttonStyle(.plain)
         .disabled(!state.recording)
-        .help("Switch between the window and the large view of what matters (⌥⇧R)")
+        .help("Switch between the window and the large view of what matters (\(Shortcut.label))")
         .accessibilityLabel(state.away ? "I'm back" : "Step away")
-        .accessibilityHint("Shortcut Option Shift R")
+        .accessibilityHint("Shortcut \(Shortcut.spoken)")
     }
 
     private var modeMenu: some View {
         Menu {
             Picker("Switching", selection: Binding(get: { state.mode }, set: actions.setMode)) {
-                Label("Manual: button or ⌥⇧R", systemImage: "hand.tap").tag(SwitchMode.manual)
+                Label("Manual: button or \(Shortcut.label)", systemImage: "hand.tap").tag(SwitchMode.manual)
                 Label("Camera: when you step away or turn", systemImage: "camera").tag(SwitchMode.camera)
             }
             .pickerStyle(.inline)

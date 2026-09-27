@@ -838,7 +838,9 @@ private func box(_ text: String, _ x: Double, _ y: Double, _ w: Double = 0.05, _
         #expect(abs(HickHyman.bits(probabilities: [1, 1, 1]) - HickHyman.bits(choices: 3)) < 1e-9)
         // Uneven use carries less information than the same number of equal choices.
         #expect(HickHyman.bits(probabilities: [8, 1, 1]) < HickHyman.bits(probabilities: [1, 1, 1]))
-        #expect(MenuSpec.options.items.count == MenuSpec.optionsBefore.items.count - 1)
+        // Set Focus moved inline; Hide Toolbar took its place, since the floating bar has no window buttons.
+        #expect(MenuSpec.options.items.count == MenuSpec.optionsBefore.items.count)
+        #expect(!MenuSpec.options.items.contains { $0.id == "focus" })
     }
 
     @Test func fittsIndexOfDifficulty() {
@@ -909,13 +911,19 @@ private func box(_ text: String, _ x: Double, _ y: Double, _ w: Double = 0.05, _
     }
 
     @Test func conditionsAndVariantsAreNotConfounded() {
-        var counts: [String: Int] = [:]
-        for p in 1...18 {
-            for step in LatinSquare.plan(participant: "P\(p)", conditions: ["baseline", "manual", "camera"], variants: ["A", "B", "C"]) {
-                counts["\(step.condition)-\(step.variant)", default: 0] += 1
+        // Balanced at 6 and 12 participants (the planned sizes), not only at 18.
+        for n in [6, 12, 18] {
+            var pairs: [String: Int] = [:], positions: [String: Int] = [:]
+            for p in 1...n {
+                let plan = LatinSquare.plan(participant: "P\(p)", conditions: ["baseline", "manual", "camera"], variants: ["A", "B", "C"])
+                for (i, step) in plan.enumerated() {
+                    pairs["\(step.condition)-\(step.variant)", default: 0] += 1
+                    positions["\(i)-\(step.variant)", default: 0] += 1
+                }
             }
+            #expect(pairs.count == 9 && Set(pairs.values) == [n / 3])
+            #expect(positions.count == 9 && Set(positions.values) == [n / 3])
         }
-        #expect(counts.count == 9 && Set(counts.values) == [6])
         #expect(LatinSquare.number("P07") == 7)
     }
 
@@ -937,16 +945,18 @@ private func box(_ text: String, _ x: Double, _ y: Double, _ w: Double = 0.05, _
         }
         let log = [
             e(0, "researcher", "participant-away"),
-            e(2.5, "relay", "monitor-on"),
+            e(2.5, "relay", "monitor-on", "camera"),
             e(10, "relay", "update-detected", "action: TEST FAILED [line]"),
             e(11, "relay", "update-detected", "normal: tick [text]"),
             e(14, "researcher", "noticed-update"),
             e(20, "researcher", "participant-returned"),
             e(21, "relay", "monitor-off"),
             e(24, "relay", "recap-dismissed", "visible=3.4s"),
+            e(25, "relay", "recap-dismissed", "visible=1.5s stepped-away"),
             e(26, "researcher", "resumed-task"),
-            e(30, "relay", "monitor-on"),
+            e(30, "relay", "monitor-on", "camera"),
             e(31, "researcher", "false-switch"),
+            e(40, "relay", "monitor-on", "button"),
             e(0, "researcher", "noticed-update", condition: "manual"),
         ]
         let rows = StudyMeasures.rows(log)
@@ -956,7 +966,7 @@ private func box(_ text: String, _ x: Double, _ y: Double, _ w: Double = 0.05, _
         #expect(camera.resumptionLags == [6])
         #expect(camera.switchLatencies == [2.5])
         #expect(camera.switches == 2 && camera.falseSwitchRate == 0.5)
-        #expect(camera.recapDwell == [3.4])
+        #expect(camera.recapDwell == [3.4, 1.5])
         #expect(rows[1].timesToNotice.isEmpty)
         #expect(StudyMeasures.csv(rows).split(separator: "\n").count == 3)
     }
@@ -1135,5 +1145,201 @@ private func box(_ text: String, _ x: Double, _ y: Double, _ w: Double = 0.05, _
         #expect(fired.first?.importance == .action)
         #expect(ChangeDetector.importance(label: "Alert", value: "above $185 • not triggered") == .important)
         #expect(ChangeDetector.importance(label: "Note", value: "not triggered") == .normal)
+    }
+}
+
+// MARK: - Live-run findings (I-30)
+
+@Suite struct LiveRunTests {
+    @Test func twoFieldsWithTheSameLabelDoNotChangeOnEveryReading() throws {
+        // From the 00:33 live run: two "status" fields raised the same needs-action
+        // update (and notification) on every reading.
+        let json = """
+        {"headline": "TASK COMPLETE", "fields": [{"label": "status", "value": "TASK COMPLETE"},
+         {"label": "tests", "value": "248/248"}, {"label": "status", "value": "DONE - waiting for your review"}]}
+        """
+        let o = try JSONDecoder().decode(ScreenObservation.self, from: Data(json.utf8))
+        #expect(o.fields.map(\.label) == ["status", "tests", "status 2"])
+        var s = SnapshotStore()
+        _ = s.commitModel(o.snapshot(at: at(0)))
+        #expect(s.commitModel(o.snapshot(at: at(30))).updates.isEmpty)
+        // Old snapshots saved with duplicate labels compare the same way.
+        let dup = Snapshot(headline: "h", fields: [StatusField(label: "status", value: "A"), StatusField(label: "status", value: "B")], at: at(0))
+        #expect(ChangeDetector.updates(previous: dup, current: dup, described: [], at: at(1)).isEmpty)
+    }
+
+    @Test func stopCanBeUndoneAndSaysSo() {
+        let s = ControlBarState.build(.init(windowTitle: "T", trackingStartedAt: at(0), watchingSince: at(0), stopIn: 3.2,
+                                            hasSnapshot: true), now: at(60))
+        #expect(s.stopping)
+        #expect(s.statusDetail == "Saving in 4 s…")
+        let standby = ControlBarState.build(.init(windowTitle: "T", watchingSince: at(0), stopIn: 1, hasSnapshot: true), now: at(5))
+        #expect(standby.statusDetail == "Stopping in 1 s…")
+    }
+}
+
+@Suite struct AnchoredLineTests {
+    private func box(_ text: String, y: Double) -> TextBox {
+        TextBox(text: text, rect: CGRect(x: 0.05, y: y, width: 0.5, height: 0.03))
+    }
+
+    @Test func aNewLineStartingLikeAnImportantFactIsReportedAtOnce() throws {
+        // From the 00:44 visible run: "PHASE 2/5 …" printed on a new line waited 29 s for the model.
+        #expect(ScreenTextLog.anchor("PHASE 1/5 Scanning repository") == "phase")
+        #expect(ScreenTextLog.anchor("[20:44:13] PHASE 1/5 Scanning") == "phase")
+        #expect(ScreenTextLog.anchor("RUNNING") == nil)
+        #expect(ScreenTextLog.anchor("the build") == nil)
+        var log = ScreenTextLog()
+        _ = log.ingest([box("[20:44:13] PHASE 1/5 Scanning repository", y: 0.1)], at: at(0))
+        log.closeBaseline()
+        log.anchors = ["phase"]
+        let ingested = log.ingest([box("[20:44:13] PHASE 1/5 Scanning repository", y: 0.1),
+                                   box("[20:44:51] PHASE 2/5 Rewriting concurrency annotations", y: 0.15)], at: at(38))
+        let entry = try #require(ingested)
+        let updates = log.updates(for: entry)
+        #expect(updates.first?.title == "PHASE 2/5 Rewriting concurrency annotations")
+        #expect(updates.first?.importance == .important)
+        // The model's field value for the same line, moments later, is not reported again.
+        let again = log.announce("PHASE 2/5 Rewriting concurrency annotations", at: at(50))
+        #expect(!again)
+        // …but the same text much later is news again.
+        let later = log.announce("PHASE 2/5 Rewriting concurrency annotations", at: at(400))
+        #expect(later)
+    }
+}
+
+@Suite struct TitleBarTests {
+    @Test func theTitleBarIsNotRead() {
+        // From run 4: the model took "auto_run.sh" and "120x30" from Terminal's title bar as facts.
+        let title = "saiprathek — RelaySim4 — sleep ◂ auto_run.sh — 120×30"
+        let boxes = [
+            TextBox(text: "saiprathek — RelaySim4 — bash ◂ auto_run.sh — 120×30", rect: CGRect(x: 0.2, y: 0.01, width: 0.6, height: 0.03)),
+            TextBox(text: "TASK: Migrate payments-service", rect: CGRect(x: 0.02, y: 0.08, width: 0.5, height: 0.03)),
+            TextBox(text: "Status: RUNNING", rect: CGRect(x: 0.02, y: 0.02, width: 0.3, height: 0.03)),
+        ]
+        let kept = ScreenTextLog.withoutTitleBar(boxes, title: title, band: 0.056).map(\.text)
+        #expect(kept == ["TASK: Migrate payments-service", "Status: RUNNING"])
+    }
+}
+
+@Suite struct ScenarioMeasureTests {
+    let t = Date(timeIntervalSince1970: 0)
+    func e(_ s: Double, _ source: String, _ kind: String, _ detail: String = "", condition: String = "baseline") -> StudyEntry {
+        StudyEntry(at: t.addingTimeInterval(s), participant: "P02", condition: condition, source: source, kind: kind, detail: detail)
+    }
+
+    @Test func timeToNoticeIsAnchoredToTheDashboardsKeyEvents() {
+        // Baseline: no Relay views, but the dashboard still reports its key events.
+        let log = [
+            e(0, "scenario", "scenario-start"),
+            e(20, "scenario", "scenario-event", #"{"field":"Status","value":"Delayed"}"#),
+            e(40, "scenario", "scenario-event", #"{"field":"Gate","value":"B18"}"#),
+            e(52, "researcher", "noticed-update"),
+            e(60, "scenario", "scenario-event", #"{"field":"Status","value":"Boarding"}"#),
+            e(200, "researcher", "noticed-update"),
+            e(210, "scenario", "scenario-event", #"{"field":"Status","value":"Departed"}"#),
+            e(215, "scenario", "scenario-end"),
+        ]
+        let row = StudyMeasures.rows(log)[0]
+        #expect(row.timesToNotice == [32, 140])
+        #expect(row.scenarioEvents == 4)
+        #expect(row.hits == 2)            // 20 s and 40 s events noticed at 52; 60 s event noticed too late
+        #expect(row.missRate == 0.5)
+        #expect(row.detectionRate == 0)   // Relay reported nothing in the baseline
+        #expect(row.precision == nil)     // …so precision is empty, not 0
+        #expect(row.falseSwitchRate == nil)
+        #expect(StudyMeasures.probeAnswer(log) == ["Status: Departed"])
+    }
+
+    @Test func detectionRateLatencyAndPrecision() {
+        let log = [
+            e(0, "scenario", "scenario-start", condition: "manual"),
+            e(20, "scenario", "scenario-event", #"{"field":"Gate","value":"B18"}"#, condition: "manual"),
+            e(21.5, "relay", "update-detected", "important: Gate: B12 → B18 [text]", condition: "manual"),
+            e(30, "relay", "update-detected", "important: Weather: rain [model]", condition: "manual"),  // noise: not a detection
+            e(40, "scenario", "scenario-event", #"{"field":"Status","value":"Boarding"}"#, condition: "manual"),
+            e(41, "relay", "update-detected", "important: Gate: B12 → B18 [model]", condition: "manual"),  // old news, not Boarding
+            e(75, "relay", "update-detected", "action: Boarding [model]", condition: "manual"),        // 35 s late: missed
+            e(80, "scenario", "scenario-end", condition: "manual"),
+            e(81, "researcher", "probe-score", "partial", condition: "manual"),
+            e(82, "researcher", "probe-score", "correct", condition: "manual"),
+        ]
+        let row = StudyMeasures.rows(log)[0]
+        #expect(row.detectionLatencies == [1.5])
+        #expect(row.detectionRate == 0.5)
+        #expect(row.reports == 4 && row.matchedReports == 2)
+        #expect(row.probeAccuracy == 0.75)
+        let header = StudyMeasures.csv([row]).split(separator: "\n")[0]
+        #expect(header.contains("detection_rate") && header.contains("probe_accuracy"))
+    }
+
+    @Test func cameraMissesAndSwitchLatencyUseCameraSwitchesOnly() {
+        let log = [
+            e(0, "researcher", "participant-away", condition: "camera"),
+            e(1, "relay", "monitor-on", "hotkey", condition: "camera"),
+            e(10, "researcher", "participant-returned", condition: "camera"),
+            e(20, "researcher", "participant-away", condition: "camera"),
+            e(22, "relay", "monitor-on", "camera", condition: "camera"),
+            e(30, "researcher", "participant-returned", condition: "camera"),
+        ]
+        let row = StudyMeasures.rows(log)[0]
+        #expect(row.switchLatencies == [2])
+        #expect(row.switches == 1)
+        #expect(row.cameraMisses == 1)
+    }
+}
+
+@Suite struct RowShiftTests {
+    @Test func aValueAloneInItsBoxIsNotReadFromAnotherRowAfterThePageMoves() {
+        // From the flights run: a notice pushed the board down one row and the status
+        // slot read the next flight's "Departed".
+        func row(_ y: Double, _ time: String, _ flight: String, _ status: String) -> [TextBox] {
+            [TextBox(text: time, rect: CGRect(x: 0.05, y: y, width: 0.05, height: 0.02)),
+             TextBox(text: flight, rect: CGRect(x: 0.15, y: y, width: 0.08, height: 0.02)),
+             TextBox(text: status, rect: CGRect(x: 0.6, y: y, width: 0.08, height: 0.02))]
+        }
+        let before = row(0.40, "18:35", "UA 902", "Boarding") + row(0.43, "18:40", "RA 218", "On time") + row(0.46, "18:45", "DL 1788", "Departed")
+        let layout = Layout.learn(fields: [StatusField(label: "Status", value: "On time")], text: before,
+                                  hints: ["status": CGRect(x: 0.6, y: 0.43, width: 0.08, height: 0.02)])
+        #expect(layout.slots["status"]?.neighbours == ["1840", "ua902"] || layout.slots["status"]?.neighbours == ["1840", "ra218"])
+        // Same place, same row: read.
+        #expect(layout.read(row(0.43, "18:40", "RA 218", "Delayed"))["status"] == .some("Delayed"))
+        // The board moved down a row: the slot now covers the 18:35 row, so no value.
+        let shifted = row(0.43, "18:35", "UA 902", "Departed") + row(0.46, "18:40", "RA 218", "On time")
+        #expect(layout.read(shifted)["status"] == .some(nil))
+    }
+}
+
+@Suite struct DecoyRowTests {
+    @Test func aLoneStatusWordInAnotherRowIsNotAnAlert() throws {
+        // From the flights rerun: another flight's "Boarding" raised an alert, and the
+        // followed flight's real "Boarding" 9 s later was then taken for a repeat.
+        var log = ScreenTextLog()
+        _ = log.ingest([TextBox(text: "On time", rect: CGRect(x: 0.6, y: 0.43, width: 0.08, height: 0.02))], at: at(0))
+        log.closeBaseline()
+        log.focusRegions = [CGRect(x: 0.55, y: 0.42, width: 0.2, height: 0.04)]
+        let decoy = log.ingest([TextBox(text: "On time", rect: CGRect(x: 0.6, y: 0.43, width: 0.08, height: 0.02)),
+                                TextBox(text: "Boarding", rect: CGRect(x: 0.6, y: 0.37, width: 0.08, height: 0.02))], at: at(10))
+        let decoyUpdates = log.updates(for: try #require(decoy))
+        #expect(decoyUpdates.isEmpty)
+        let real = log.ingest([TextBox(text: "Boarding", rect: CGRect(x: 0.6, y: 0.37, width: 0.08, height: 0.02)),
+                               TextBox(text: "Boarding", rect: CGRect(x: 0.6, y: 0.43, width: 0.08, height: 0.02))], at: at(19))
+        let realUpdates = log.updates(for: try #require(real))
+        #expect(realUpdates.first?.title == "Boarding")
+        #expect(realUpdates.first?.importance == .action)
+    }
+}
+
+@Suite struct MilestoneTests {
+    @Test func aTickingFieldThatReachesAMilestoneIsImportant() {
+        // From the sports run: the minute ticked (volatile), then became "Half time".
+        var s = SnapshotStore()
+        func read(_ t: Double, _ minute: String) -> SnapshotStore.Commit {
+            s.commitModel(Snapshot(headline: "Northside 1-0 Riverside", fields: [StatusField(label: "Time", value: minute)], at: at(t)))
+        }
+        _ = read(0, "24'"); _ = read(5, "25'"); _ = read(10, "26'"); _ = read(15, "27'")
+        #expect(read(20, "Half time").updates.first?.importance == .important)
+        #expect(ChangeDetector.importance(label: "Note", value: "Full time") == .important)
+        #expect(ChangeDetector.importance(label: "Note", value: "not delayed") == .normal)
     }
 }

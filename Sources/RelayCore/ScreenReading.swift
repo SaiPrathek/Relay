@@ -41,8 +41,8 @@ public struct ScreenObservation: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let raw = try c.decodeIfPresent([RawField].self, forKey: .fields) ?? []
         headline = Self.clean(headline: try c.decode(String.self, forKey: .headline))
-        fields = raw.map { StatusField(label: $0.label, value: Self.clean(value: $0.value, label: $0.label)) }
-            .filter { !$0.value.isEmpty }
+        fields = Self.uniqueLabels(raw.map { StatusField(label: $0.label, value: Self.clean(value: $0.value, label: $0.label)) }
+            .filter { !$0.value.isEmpty })
         fieldLines = raw.filter { !Self.clean(value: $0.value, label: $0.label).isEmpty }.map { $0.line.flatMap { $0 > 0 ? $0 : nil } }
         changes = try c.decodeIfPresent([Change].self, forKey: .changes) ?? []
         confidence = try c.decodeIfPresent(String.self, forKey: .confidence) ?? "medium"
@@ -73,6 +73,18 @@ public struct ScreenObservation: Codable, Equatable, Sendable {
         }
         if ["none", "n/a", "-", "—", "null", "no alert"].contains(v.lowercased()) { return "" }
         return v
+    }
+
+    /// Two fields with the same label ("status: TASK COMPLETE", "status: DONE") would
+    /// look like one field changing on every reading: the later ones become "status 2"…
+    static func uniqueLabels(_ fields: [StatusField]) -> [StatusField] {
+        var seen: [String: Int] = [:]
+        return fields.map { field in
+            let key = ChangeDetector.key(field.label)
+            seen[key, default: 0] += 1
+            guard let n = seen[key], n > 1 else { return field }
+            return StatusField(label: "\(field.label) \(n)", value: field.value)
+        }
     }
 
     public func snapshot(at date: Date) -> Snapshot {

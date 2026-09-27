@@ -1,3 +1,4 @@
+import RelayCore
 import SwiftUI
 
 /// First-run guide: three steps, shown once next to the bar.
@@ -24,7 +25,7 @@ public struct OnboardingCard: View {
                 Button("Open Settings", action: onOpenSettings).padding(.leading, 40)
                     .accessibilityHint(problem)
             }
-            step(3, "Step away when you look elsewhere", detail: "Press Step away or ⌥⇧R (or let the camera do it). The page becomes large text with what changed; when you come back you get a recap.",
+            step(3, "Step away when you look elsewhere", detail: "Press Step away or \(Shortcut.label) (or let the camera do it). The page becomes large text with what changed; when you come back you get a recap.",
                  symbol: "figure.walk.departure")
             HStack {
                 Spacer()

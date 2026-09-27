@@ -16,6 +16,13 @@ enum ScreenReader {
             } catch let error as URLError where error.code == .cannotConnectToHost || error.code == .networkConnectionLost {
                 throw ScreenReadingError.localUnavailable
             }
+            // Where the time goes: loading, reading the prompt (image and text) and writing the answer.
+            if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                func seconds(_ key: String) -> Double { ((json[key] as? NSNumber)?.doubleValue ?? 0) / 1e9 }
+                Diagnostics.log(String(format: "ollama: load %.1f s, prompt %d tokens in %.1f s, answer %d tokens in %.1f s",
+                                       seconds("load_duration"), (json["prompt_eval_count"] as? Int) ?? 0, seconds("prompt_eval_duration"),
+                                       (json["eval_count"] as? Int) ?? 0, seconds("eval_duration")))
+            }
             return try LocalReading.parse(status: (response as? HTTPURLResponse)?.statusCode ?? 0, data: data, model: model)
         case .claude:
             let body = try ScreenReading.requestBody(jpeg: jpeg, windowTitle: title, previous: previous, recent: recent, screen: screen, model: model)

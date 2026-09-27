@@ -1,4 +1,6 @@
 import AppKit
+import Carbon
+import Combine
 import RelayCore
 import ScreenCaptureKit
 import SwiftUI
@@ -37,13 +39,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var historyWindow: NSWindow?
     private var summaryWindow: NSWindow?
     private var hotKey: HotKey?
+    private var watching: AnyCancellable?
+    private var conditionWatch: AnyCancellable?
+    /// ⌃⌥1…8: the study console's marks, from any app.
+    private var studyKeys: [HotKey] = []
+    /// Scenario events from the demo dashboards, logged as ground truth for the study.
+    private let bridge = StudyBridge()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMainMenu()
         buildBar()
         hotKey = HotKey { [weak self] in self?.model.toggleMonitoring(cause: .hotkey) }
-        if hotKey?.registered == false {
-            model.problem = Problem(message: "Another app is using ⌥⇧R, so the shortcut will not work. Use the Step away button.")
+        // The shortcut is held only while a window is watched, and not in the study's
+        // baseline condition, where the participant has no Relay views. In the baseline
+        // the bar is hidden while tracking too; Window › Show Toolbar brings it back.
+        watching = Publishers.CombineLatest3(model.$target.map { $0 != nil }, model.study.$condition,
+                                             model.$timeline.map(\.isTracking))
+            .map { (recording: $0, baseline: $1 == "baseline", tracking: $2) }
+            .removeDuplicates { $0 == $1 }
+            .sink { [weak self] state in
+                guard let self, let hotKey = self.hotKey else { return }
+                if state.baseline, state.tracking { self.bar.orderOut(nil) } else { self.bar.orderFrontRegardless() }
+                guard state.recording, !state.baseline else { return hotKey.unregister() }
+                if !hotKey.register() {
+                    self.model.problem = Problem(message: "Another app is using \(Shortcut.label), so the shortcut will not work. Use the Step away button.")
+                }
+            }
+        // The console's condition sets how Relay switches.
+        conditionWatch = model.study.$condition.removeDuplicates().sink { [weak self] condition in
+            self?.model.setMode(condition == "camera" ? .camera : .manual)
         }
         // Developer hook for scripted tests: posting this distributed notification
         // presses Step away / I'm back.
@@ -63,6 +87,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         model.onSessionEnded = { [weak self] summary in self?.showSummary(summary) }
+        bridge.onEvent = { [weak self] kind, detail in self?.model.study.log(kind, detail, source: "scenario") }
+        bridge.start()
         checkScreenPermission()
         if !model.settings.onboarded { showOnboarding() }
         watchFromLaunchArguments()
@@ -81,6 +107,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         || ($0.owningApplication?.applicationName ?? "").lowercased().contains(wanted)
                 }) {
                     model.watch(window)
+                    // `--start` tracks at once, so the whole run is saved (scripted checks).
+                    if args.contains("--start") { model.startTracking() }
                     return
                 }
                 try? await Task.sleep(for: .seconds(1))
@@ -89,7 +117,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Clicking the Dock icon brings the toolbar back if it was covered.
+    /// Clicking the Dock icon brings the toolbar back if it was covered or hidden.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         bar.orderFrontRegardless()
         return true
@@ -120,6 +148,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    /// Quitting while tracking first saves the session and shows its summary, so the
+    /// user sees what was recorded; closing the summary then quits.
+    private var quitAfterSummary = false
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard model.isTracking, !quitAfterSummary else { return .terminateNow }
+        quitAfterSummary = true
+        model.stopNow()
+        return summaryWindow?.isVisible == true ? .terminateCancel : .terminateNow
+    }
 
     func applicationWillTerminate(_ notification: Notification) {
         model.stopWatching()
@@ -160,6 +199,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             openHistory: { [weak self] in self?.showHistory() },
             openSettings: { [weak self] in self?.showSettings() },
             fix: { [weak self] fix in self?.fix(fix) },
+            // Recording and the hotkey carry on; the Dock icon or ⌘B brings the bar back.
+            hideBar: { [weak self] in
+                self?.bar.orderOut(nil)
+                self?.model.study.log("bar-hidden")
+            },
             quit: { NSApp.terminate(nil) }
         )
         let host = NSHostingController(rootView: BarHost(model: model, settings: model.settings, focus: focusForm, actions: actions))
@@ -267,7 +311,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     lastApp = app
                 }
                 var title = (window.title?.isEmpty == false ? window.title! : "Untitled window")
-                if !window.isOnScreen { title += "  (full screen)" }
+                if !window.isOnScreen || !WatchTarget.onDisplay(window.frame) { title += "  (hidden)" }
                 let item = NSMenuItem(title: "    " + title, action: #selector(windowPicked(_:)), keyEquivalent: "")
                 item.target = self
                 item.representedObject = window
@@ -279,7 +323,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func windowPicked(_ item: NSMenuItem) {
-        guard let window = item.representedObject as? SCWindow else { return }
+        guard let window = item.representedObject as? SCWindow, window.windowID != model.target?.windowID else { return }
+        // Switching windows ends the current session: ask first.
+        if model.isTracking, let current = model.target {
+            let alert = NSAlert()
+            alert.messageText = "Stop tracking “\(current.displayName)”?"
+            alert.informativeText = "Its session is saved, and Relay starts watching “\(window.title ?? "the new window")” in standby."
+            alert.addButton(withTitle: "Switch Window")
+            alert.addButton(withTitle: "Cancel")
+            NSApp.activate()
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
         model.watch(window)
     }
 
@@ -299,6 +353,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .cameraPermission: openPrivacy("Privacy_Camera")
         case .settings: showSettings()
         case .chooseWindow: chooseWindow()
+        case .showWindow: model.showTargetWindow()
         }
     }
 
@@ -419,14 +474,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         present(settingsWindow!)
     }
 
+    /// Registers the researcher's marks as global shortcuts the first time the console opens.
+    private func registerStudyKeys() {
+        guard studyKeys.isEmpty else { return }
+        let digits = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8]
+        for (mark, key) in zip(StudyState.marks, digits) {
+            let hotKey = HotKey(keyCode: key, modifiers: controlKey | optionKey) { [weak self] in
+                // Silent: a sound would tell the participant they were observed.
+                self?.model.study.log(mark.kind, source: "researcher")
+            }
+            hotKey.register()
+            studyKeys.append(hotKey)
+        }
+    }
+
     private func showStudy() {
+        registerStudyKeys()
         studyWindow = studyWindow ?? makeWindow(title: "Relay Study Console", view: StudyHost(study: model.study))
         present(studyWindow!)
     }
 
     private func showHistory() {
         if historyWindow == nil {
-            let window = makeWindow(title: "Relay History", view: HistoryView(sessions: model.sessions) { [weak self] info, format in
+            let window = makeWindow(title: "Relay History", view: HistoryView(sessions: model.sessions, settings: model.settings) { [weak self] info, format in
                 self?.export(info, as: format)
             })
             window.styleMask.insert(.resizable)
@@ -448,8 +518,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.summaryWindow?.close()
                 self?.showHistory()
             },
-            done: { [weak self] in self?.summaryWindow?.close() }))
+            done: { [weak self] in
+                self?.summaryWindow?.close()
+                if self?.quitAfterSummary == true { NSApp.terminate(nil) }
+            },
+            doneLabel: quitAfterSummary ? "Quit" : "Done"))
         summaryWindow = window
+        if quitAfterSummary {
+            window.title = "Session Saved"
+            NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { _ in
+                MainActor.assumeIsolated { NSApp.terminate(nil) }
+            }
+        }
         present(window)
     }
 
