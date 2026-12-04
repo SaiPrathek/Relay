@@ -141,6 +141,8 @@ final class AppModel: ObservableObject {
         guard target != nil else { return nil }
         if monitoring { onMonitoringChanged?(false) }
         camera.stop()
+        simulationTimer?.invalidate()
+        simulationTimer = nil
         cameraFacing = nil
         presence.reset()
         attention.reset()
@@ -441,7 +443,32 @@ final class AppModel: ObservableObject {
         setRecap(nil)
     }
 
+    // MARK: Simulated camera (demo and test hook)
+
+    /// When set, Camera mode is fed these readings instead of the webcam, so a demo or a
+    /// scripted test can exercise the real switching logic (smoothing, debounce, recap).
+    private var simulatedPresent: Bool?
+    private var simulationTimer: Timer?
+
+    /// Switches to Camera mode driven by simulated readings: present or away.
+    func simulatePresence(_ present: Bool) {
+        simulatedPresent = present
+        Diagnostics.log("simulated camera: \(present ? "present" : "away")")
+        if attention.mode != .camera { setMode(.camera) } else if isRecording { startCamera() }
+    }
+
     private func startCamera() {
+        if simulatedPresent != nil {
+            guard simulationTimer == nil else { return }
+            // About the rate of real camera readings.
+            simulationTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let present = self.simulatedPresent else { return }
+                    self.cameraReading(present)
+                }
+            }
+            return
+        }
         Task {
             guard await CameraPresence.requestAccess() else {
                 problem = Problem(message: "Camera access is off. Allow Relay in Privacy & Security, or use Manual.",
