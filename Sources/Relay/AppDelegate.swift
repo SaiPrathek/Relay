@@ -43,6 +43,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             forName: Notification.Name("edu.cse518.relay.toggle"), object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.model.toggleMonitoring() }
         }
+        // Demo hooks: "watch" starts recording the window whose title contains the text in
+        // `object`; "presence" with "present" or "away" drives Camera mode without the webcam.
+        DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("edu.cse518.relay.watch"), object: nil, queue: .main) { [weak self] note in
+            guard let text = note.object as? String else { return }
+            MainActor.assumeIsolated { self?.watchWindow(matching: text) }
+        }
+        DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("edu.cse518.relay.presence"), object: nil, queue: .main) { [weak self] note in
+            let present = (note.object as? String) != "away"
+            MainActor.assumeIsolated { self?.model.simulatePresence(present) }
+        }
         model.onMonitoringChanged = { [weak self] on in self?.setMonitorVisible(on) }
         model.onRecapChanged = { [weak self] recap in self?.showRecap(recap) }
         model.onTargetFrameChanged = { [weak self] in self?.positionOverlays() }
@@ -56,7 +68,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func watchFromLaunchArguments() {
         let args = CommandLine.arguments
         guard let i = args.firstIndex(of: "--watch"), i + 1 < args.count else { return }
-        let wanted = args[i + 1].lowercased()
+        watchWindow(matching: args[i + 1])
+    }
+
+    private func watchWindow(matching text: String) {
+        let wanted = text.lowercased()
         Task {
             for _ in 0..<10 {
                 if let window = try? await ScreenWatcher.availableWindows().first(where: {
