@@ -38,6 +38,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var fieldsLocated = 0
     @Published private(set) var cameraFacing: Bool?
     @Published var problem: Problem?
+    /// Alert rules and the changes the user has not seen yet (the toolbar badge).
+    @Published private(set) var alerts = AlertPolicy()
+    /// The change the large view flashes, and when it arrived.
+    @Published private(set) var flash: (id: UUID, at: Date)?
     /// Optional hint for the model, e.g. "Flight RA 218" or "ACME above $185".
     @Published var focus = ""
 
@@ -50,6 +54,9 @@ final class AppModel: ObservableObject {
     var onRecapChanged: ((Recap?) -> Void)?
     var onTargetFrameChanged: (() -> Void)?
     var onSessionEnded: ((SessionSummary) -> Void)?
+    var onAlert: ((RelayUpdate, AlertDecision) -> Void)?
+    /// The user saw the changes: the AppDelegate takes the alert down.
+    var onAlertsSeen: (() -> Void)?
 
     private let camera = CameraPresence()
     private var presence = PresenceSmoother()
@@ -113,6 +120,8 @@ final class AppModel: ObservableObject {
         lastScreenChangeAt = nil
         lastReadSource = nil
         problem = nil
+        alerts.reset()
+        flash = nil
         sessions.begin(app: target!.appName, window: target!.displayName, participant: study.participant,
                        condition: study.condition, settings: settings.summary)
         study.log("watch", target!.appName)
@@ -246,6 +255,7 @@ final class AppModel: ObservableObject {
             }
             if trigger.config != settings.triggerConfig { trigger.config = settings.triggerConfig }
             store.requiredReads = max(1, settings.requiredReads)
+            if alerts.unseen > 0, !monitoring, target.isFrontmost { markAlertsSeen("window") }
         }
         let read = trigger.poll(now: now)
         if read?.text == true || (confirmAt.map { now >= $0 } ?? false) {
@@ -293,11 +303,12 @@ final class AppModel: ObservableObject {
         if skipped > 0 { Diagnostics.log("text log: \(skipped) frames skipped because the queue was full") }
         guard let entry = textLog.ingest(boxes, at: date, skipped: skipped) else { return }
         sessions.record(entry)
-        let updates = textLog.updates(for: entry)
+        let updates = textLog.updates(for: entry).map { FocusFilter.applies($0, focus: focus) }
         for update in updates {
             timeline.record(update, now: Date())
             sessions.record(update)
             study.log("update-detected", "\(update.importance.rawValue): \(update.title) [line]")
+            alertIfNeeded(update)
         }
         // The model reads everything that appeared; urgent lines are read at once.
         if !entry.added.isEmpty { trigger.requestModel(updates.isEmpty ? .content : .check) }
@@ -397,6 +408,7 @@ final class AppModel: ObservableObject {
     }
 
     private func publish(_ commit: SnapshotStore.Commit) {
+        let previous = timeline.snapshot
         timeline.setSnapshot(commit.current)
         sessions.record(commit.current)
         lastReadAt = Date()
@@ -405,7 +417,40 @@ final class AppModel: ObservableObject {
             timeline.record(update, now: Date())
             sessions.record(update)
             study.log("update-detected", "\(update.importance.rawValue): \(update.title) [\(commit.current.source.rawValue)]")
+            alertIfNeeded(update)
         }
+        // A threshold the user set in Focus ("Bitcoin above $44,250") turns a routine
+        // price tick into a needs-action change.
+        if let threshold = Threshold.parse(focus),
+           let crossing = threshold.check(previous: previous, current: commit.current, at: Date()) {
+            timeline.record(crossing, now: Date())
+            sessions.record(crossing)
+            study.log("update-detected", "action: \(crossing.title) [threshold]")
+            alertIfNeeded(crossing)
+        }
+    }
+
+    // MARK: Alerts
+
+    /// Decides whether a new change interrupts the user (see AlertPolicy) and logs it.
+    private func alertIfNeeded(_ update: RelayUpdate) {
+        guard let target else { return }
+        alerts.threshold = settings.alertThreshold
+        alerts.sound = settings.alertSound
+        let context = AlertContext(monitoring: monitoring, watchingWindow: !monitoring && target.isFrontmost)
+        guard let decision = alerts.consider(update, context: context, now: Date()) else { return }
+        if decision.style == .inView { flash = (update.id, Date()) }
+        study.log("alert", String(format: "%@%@ %@: %@; latency=%.1fs; front=%@", decision.style.rawValue,
+                                  decision.coalesced ? " (joined)" : "", update.importance.rawValue, update.title,
+                                  Date().timeIntervalSince(update.at), WatchTarget.frontmostDescription()))
+        onAlert?(update, decision)
+    }
+
+    /// The user looked at the changes: clears the badge and takes the alert down.
+    func markAlertsSeen(_ how: String) {
+        if alerts.unseen > 0 { study.log("alerts-seen", "\(how); unseen=\(alerts.unseen)") }
+        alerts.markSeen()
+        onAlertsSeen?()
     }
 
     // MARK: Switching
@@ -513,12 +558,14 @@ final class AppModel: ObservableObject {
             setRecap(nil)
             onMonitoringChanged?(true)
             study.log("monitor-on", cause)
+            markAlertsSeen("large view")
         case let .returned(awayAt, at):
             onMonitoringChanged?(false)
             let recap = Recap(updates: timeline.updates, awayAt: awayAt, returnedAt: at)
             study.log("monitor-off", "\(cause); away=\(Int(at.timeIntervalSince(awayAt)))s")
             study.log("recap-shown", "total=\(recap.total); shown=\(recap.during.count)")
             setRecap(recap)
+            markAlertsSeen("recap")
         }
     }
 

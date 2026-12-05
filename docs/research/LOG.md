@@ -777,3 +777,49 @@ The user also wanted changes to be saved and exported.
 **What is lost from the running app.** The native RelayUI screens and offscreen renders, the study console and bridge, the 30 s pre-roll, the switch causes, the hidden-window detection, and the pipeline and model fixes from the audit and live runs. Their entries above describe versions that are no longer in the app.
 
 **For the paper.** This is a first-person preference against a redesign built from HCI models (KLM, Hick–Hyman, Fitts) and audits. It is worth reporting: the model-driven changes were not preferred in use, and which of them to bring back, and in what form, is an open question.
+
+## I-32 · Alerts while the user works elsewhere (2026-12-04)
+
+**Problem.** Instructor feedback on the prototype: the user should be alerted to important events while in full-screen mode or record mode. Relay only showed changes in the large view, which appears when the user steps away. While recording with the user busy in another app, often full screen on its own Space, a gate change or a failed test waited unseen until they looked back. The notifications from the hardening pass (I-30) were lost in the revert (I-31).
+
+**Tried.** One rule, `AlertPolicy` in RelayCore, so it can be unit-tested, and three tiers of interruption matched to importance, so routine changes (a ticking price) never interrupt:
+- needs action → banner at the top of the screen the pointer is on, above full-screen apps, sticky, with a sound;
+- important → smaller toast, no sound, hides after 6 s;
+- routine → only an unseen count on the toolbar.
+Guards against alert fatigue: nothing while the watched window is the frontmost window (the user can see it); the same field and title at most once a minute (I-30 saw one duplicated label raise 8 needs-action notifications in 3 minutes); changes within 4 s join the showing alert. With the large view up, the change flashes there and a sound plays, since in Camera mode the user may have left the desk. macOS notifications are optional (off by default; they need a permission prompt and are hidden by Focus modes), and VoiceOver announces each alert. The panel is non-activating, so a full-screen app keeps focus.
+
+**Evidence.** 7 new unit tests (tiers, quiet while watching, large-view flash, threshold and off, once-per-minute repeat, bursts, seen clears the badge); 67 tests pass. The study log now records each alert with its latency from detection and the app in front (and whether it fills the screen), so a study can measure time from alert to response.
+
+**Not verified.** The banner over a full-screen app on its own Space, the sound, and notifications have not yet been watched in a live run.
+
+**For the paper.** A response to formative feedback: interruption cost should scale with importance (McFarlane; Iqbal and Horvitz on interruptions), and deduplication and quiet-while-watching keep alerts credible.
+
+## I-33 · Live check of alerts, price thresholds, Focus filter (2026-12-04)
+
+**Problem.** The first live run of I-32 on the flights dashboard showed three faults:
+1. **Alerts while the window was in front.** Chrome draws its tab strip and toolbar as separate windows above the page, so "is the watched window frontmost" was false with Chrome in front, and banners appeared over the very page they described.
+2. **Noise.** The airport notices feed announces boarding for every flight, and each line raised a needs-action banner (AA 1604, F9 1330, B6 615), with Focus set to RA 218.
+3. **Real quote pages never alert.** On Google Finance (BTC-USD) every change is a price tick, rated routine, so only the badge moved.
+
+**Tried / Outcome.**
+1. The frontmost check now walks the on-screen window list front to back and counts windows of the same app as part of the watched window; another app's window in front means "not watching".
+2. `FocusFilter`: with a Focus set, a line update keeps its importance only if it names the focus's identifying words (those with digits, such as 218; else words of three letters or more). Other flights' boarding lines become routine: still saved, never alerted.
+3. `Threshold`: Focus text such as "Bitcoin above $44,250", "ACME crossing 185" or "NVDA below 120" sets a threshold that Relay checks itself on every read. A numeric field within ±50 % of the threshold that crosses it raises one needs-action change ("Price rose above 185"). Percentages are ignored.
+4. The demo run also showed the model headline "ACME · $184.70 · Alert not triggered" rated needs action, because "triggered" is an action word. Negated forms ("not triggered", "no approval") no longer count.
+
+**Evidence (demo take, flights then markets, qwen3.5:9b local, nothing compiling).**
+- Delayed with Chrome in front: no alert (correct). Gate change in the large view: flash, 0.7 s after detection.
+- Boarding while TextEdit was full screen: banner above it, but 29.4 s after the change, because it came from the model. After "Gate change" the Status field was no longer located (3 of 4 fields), so text reads missed it; Final call and Departed were not reported before full screen ended. Model reads still ran (11 changed frames), so Chrome kept drawing on the hidden Space; the miss is the field-location loss, not capture.
+- Markets in Camera mode: ACME's alert TRIGGERED was reported from a screen line 0.2 s after it appeared, flashed in the large view, and its duplicate text read joined the same alert. The threshold crossing came 12 s later, after the user was back, with the watched window in front, so it correctly raised no alert.
+- 74 unit tests pass (threshold parsing and crossing, focus filter, negation).
+
+**Not verified.** Sound and macOS notifications were not recorded (the screen recording has no audio). Final call/Departed while full screen still depend on the model.
+
+**For the paper.** Alerting multiplies detection errors: a false needs-action change is a mild glitch in the large view, but an interruption in a banner. Precision (Focus filter, negation, user thresholds) became the main design work after alerts existed.
+
+**Addendum (demo recording).** History, Settings and the Stop summary opened behind Chrome when triggered while another app was in front: macOS refused `NSApp.activate()`. Windows are now also ordered front regardless. The 2:43 demo video (flights, large view, recap, full-screen banner, stocks in Camera mode, history, settings, stop) is in `Project/Relay_Video/`, with the scripts that drove it.
+
+**Addendum (reshoot, same day).** Two findings while re-recording:
+- **A window on a hidden Space is not drawn.** With TextEdit full screen on its own Space, Chrome stopped drawing the dashboard: Relay received no frames from 04:25:36 until full screen ended, so nothing could be alerted. The first take's banner came from one model reading that happened just in time. Chrome launched with `--disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling` keeps drawing: Boarding and Final call then raised banners over full-screen TextEdit 0.7 s and 0.3 s after they appeared. This is the main limit of alerts in full-screen mode, and the report should state it: Relay can only alert on what the watched app keeps drawing.
+- **Several stacked windows of the same app** (old dashboard windows at the same position, with Stage Manager on) also left the watched window undrawn.
+- The Focus filter muted RA 218's own bare "Boarding" status cell. It now mutes only lines that name another identifier (a code like B6 or a number of three or more digits). Open on the banner now activates the process that owns the watched window, since two Chrome profiles share a bundle identifier.

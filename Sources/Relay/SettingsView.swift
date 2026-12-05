@@ -108,6 +108,21 @@ struct SettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
 
+            Section {
+                Picker("Alert me about", selection: $settings.alertThreshold) {
+                    Text("Important and action changes").tag(AlertThreshold.important)
+                    Text("Action needed only").tag(AlertThreshold.action)
+                    Text("Nothing (no alerts)").tag(AlertThreshold.off)
+                }
+                Toggle("Play a sound", isOn: $settings.alertSound)
+                Toggle("Also send macOS notifications", isOn: $settings.alertNotifications)
+            } header: {
+                Text("Alerts while you work elsewhere")
+            } footer: {
+                Text("While Relay records and you work in another app, full screen included, changes that need action show a banner at the top of your screen until you dismiss it, and important ones a short toast. Nothing pops up while the watched window is in front. With the large view up, the change flashes there and a sound plays. Notifications also reach Notification Center and the lock screen.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
             Section("Permissions") {
                 HStack {
                     Text("Screen Recording lets Relay capture the chosen window.")

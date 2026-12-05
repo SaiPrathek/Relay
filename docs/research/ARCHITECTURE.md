@@ -61,6 +61,8 @@ Timeline (updates) ─► large view: "changed in the last N", with "was X" on e
 - The leave delay is 3 s and the return delay is 1.5 s.
 - A manual switch holds until the user resumes automatic switching.
 
+**Alerts (I-32).** Every new change goes through `AlertPolicy` (RelayCore). If the large view is up, it flashes the change and plays a sound. If the watched window is the frontmost window on the current Space, nothing happens. Otherwise a needs-action change raises a banner and an important one a 6-second toast in a non-activating panel at `.popUpMenu` level that joins every Space, full-screen ones included, at the top centre of the screen with the pointer. Routine changes only raise the toolbar's unseen count. The same field and title alert at most once a minute, and changes within 4 s join the showing alert. Optional macOS notifications and VoiceOver announcements go with it. The study log records `alert`, `alert-opened`, `alert-dismissed`, `alert-expired` and `alerts-seen`, with the latency from detection and the app in front.
+
 **Where things live.**
 
 | Part | Location |
