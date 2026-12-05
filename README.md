@@ -1,6 +1,85 @@
 # Relay
 
-Relay is a small floating toolbar for macOS that helps you follow live information while you do something else. You choose a window, such as a flight board, a live match or a stock watchlist. Relay reads it with a vision model running on your Mac (or, optionally, Claude) and, when you move away, replaces it with a simple large-text view of the current status and important updates. When you come back, it shows a short recap of what changed. It keeps a thirty-second rolling history, so events from just before you started tracking are not lost.
+**Follow a live screen while you do something else.**
+
+Relay is a small floating toolbar for macOS. Point it at any window, such as a flight board, a live match, a stock watchlist or a long-running task, and it reads that window from its pixels with a vision model running on your Mac. When you step away it shows a simple large-text view of what matters. When you come back it tells you what changed. And while you work in another app, even full screen, it alerts you to the changes that need you.
+
+![macOS 14+](https://img.shields.io/badge/macOS-14%2B-black?logo=apple)
+![Swift](https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white)
+![On-device](https://img.shields.io/badge/reading-on%20device%20(Ollama)-2E7D32)
+![Tests](https://img.shields.io/badge/tests-74%20passing-brightgreen)
+![CSE 518](https://img.shields.io/badge/CSE%20518-HCI%20project-6A1B9A)
+
+<table>
+  <tr>
+    <td width="55%"><img src="docs/images/large-view.jpg" alt="Relay's large view showing a gate change from B12 to B18"></td>
+    <td width="45%"><img src="docs/images/recap.jpg" alt="Relay's recap: Here's what changed"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Step away:</b> the busy page becomes a large, glanceable view</td>
+    <td align="center"><b>Come back:</b> a recap of what changed</td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="docs/images/fullscreen-banner.jpg" alt="A needs-action banner from Relay above a full-screen TextEdit window" width="90%"><br>
+  <b>Work elsewhere:</b> a change that needs action appears as a banner above your full-screen app.
+</p>
+
+## How it works
+
+```mermaid
+flowchart LR
+    A["🪟 <b>Focused use</b><br/>original window +<br/>floating toolbar"] -- "Step away (⌥⇧R)<br/>or camera: you look away" --> B["🔍 <b>Large view</b><br/>main change, key facts,<br/>every change"]
+    B -- "I'm back<br/>or camera: you return" --> C["📋 <b>Recap</b><br/>what changed<br/>while you were away"]
+    C -- "Back to it" --> A
+    A -. "working in another app<br/>(full screen too)" .-> D["🔔 <b>Alerts</b><br/>banner · toast · badge"]
+    D -. "Open" .-> A
+```
+
+Relay reads with two speeds. A local vision model reads the whole window once (about 12–20 s) and learns where the key facts sit. After that, on-device text recognition re-reads those facts in about 0.2 s whenever their pixels change, and a log of every changed frame makes sure nothing is missed while the model is busy.
+
+```mermaid
+flowchart LR
+    W[Chosen window] --> S["Screen stream<br/>changed frames only"]
+    S --> T{"Frame trigger<br/>what changed?"}
+    T -- "known field" --> F["⚡ Text read<br/>~0.2 s"]
+    T -- "new page / other" --> M["🧠 Model read<br/>~14 s, learns positions"]
+    S --> L["📜 Screen text log<br/>every line, in order"]
+    F --> K["Snapshot store<br/>2 agreeing reads"]
+    M --> K
+    K --> R["Change detector<br/>action · important · routine"]
+    L -- "urgent lines at once" --> R
+    R --> V["Large view · recap · history"]
+    R --> X["Alert policy"]
+    X --> Y["Banner · toast · badge"]
+```
+
+## Alerts while you work elsewhere
+
+Interruptions are graded by importance, so routine changes never get in your way.
+
+| Change | What you get |
+|---|---|
+| 🟥 **Needs action** (boarding, alert triggered, test failed) | A banner at the top of the screen you are on, above full-screen apps, with a sound. It stays until you click **Open** (brings the watched app forward), **Save ☆** or ✕. |
+| 🟨 **Important** (status, score, gate) | A smaller toast with no sound, which hides itself after 6 seconds. |
+| ⬜ **Routine** | No pop-up. The toolbar shows a **N new** badge, coloured by the most important change you have not seen. |
+| 🔍 **Large view up** | The new change flashes there and a sound plays, for when you have stepped away from the desk. |
+
+Nothing pops up while the watched window is in front, since you can see it change. Changes that arrive within 4 seconds join the alert already showing, and the same change is not alerted twice within a minute. Opening the watched window, the large view, the recap or clicking the badge counts as seen. VoiceOver reads each alert, and macOS notifications are optional.
+
+<table>
+  <tr>
+    <td width="55%"><img src="docs/images/threshold.jpg" alt="Large view: Status rose above 185, needs action"></td>
+    <td width="45%"><img src="docs/images/settings-alerts.jpg" alt="Settings: Alerts while you work elsewhere"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Thresholds:</b> Focus “ACME above $185” turns the one crossing that matters into an alert</td>
+    <td align="center"><b>Settings:</b> alert level, sound and notifications</td>
+  </tr>
+</table>
+
+> **Note.** Relay can only alert on what the watched app keeps drawing. A full-screen app puts the watched window on a hidden Space, and Chrome then stops drawing it. To follow a Chrome page while you work in full screen, start Chrome with `--disable-backgrounding-occluded-windows --disable-renderer-backgrounding`.
 
 ## Install
 
@@ -25,6 +104,8 @@ The first time:
 
 ## Using Relay
 
+![Relay's floating toolbar while recording](docs/images/toolbar.jpg)
+
 | Control | What it does |
 |---|---|
 | **Choose Window** | Pick the window to follow. Recording starts right away and the session is saved automatically. |
@@ -34,23 +115,15 @@ The first time:
 | **Stop** | Ends the recording and shows a summary, with Export (JSON, CSV or text) and Open in History. |
 | **Options** | Focus hint, History and saved changes (⌘Y), demo dashboards, study console, settings. |
 
+<p align="center"><img src="docs/images/summary.jpg" alt="Recording Stopped summary with changes, export and history" width="55%"></p>
+
 Click ☆ next to any change, in the large view, the recap or History, to save it. **History** lists every session, its changes and every snapshot Relay read, with a comparison against the state some seconds earlier.
 
 **Focus** (Options › Set Focus…) tells the model what matters on a busy page, for example “Flight RA 218”. With a Focus set, lines that do not name it (another flight boarding) are kept as routine and never alert. A Focus with a number and a direction, such as “Bitcoin above $44,250”, “ACME crossing 185” or “NVDA below 120”, sets a threshold: when a price on the page crosses it, Relay raises a needs-action alert. This is how alerts work on real quote pages such as Google Finance, where every other change is a routine tick.
 
-## Alerts while you work elsewhere
-
-While Relay records and you are in another app, full screen included, it tells you about changes that matter instead of waiting for you to look:
-
-| Change | What you get |
-|---|---|
-| **Needs action** (boarding, alert triggered, test failed) | A banner at the top of the screen you are on, above full-screen apps, with a sound. It stays until you click **Open** (brings the watched app forward), **Save ☆** or ✕. |
-| **Important** (status, score, gate) | A smaller toast with no sound, which hides itself after 6 seconds. |
-| **Routine** | No pop-up. The toolbar shows a **N new** badge, coloured by the most important change you have not seen. |
-
-Relay can only alert on what the watched app keeps drawing. A full-screen app puts the watched window on a hidden Space, and Chrome then stops drawing it. To follow a Chrome page while you work in full screen, start Chrome with `--disable-backgrounding-occluded-windows --disable-renderer-backgrounding`. Nothing pops up while the watched window is in front, since you can see it change. Changes that arrive within 4 seconds join the alert already showing, and the same change is not alerted twice within a minute. With the large view up, the new change flashes there and a sound plays, for when you have stepped away from the desk. Opening the watched window, the large view, the recap or clicking the badge counts as seen. Settings › **Alerts while you work elsewhere** sets the level (important and action, action only, or off), the sound, and optional macOS notifications, which also reach Notification Center and the lock screen. VoiceOver reads each alert.
-
 ## Demo dashboards
+
+<p align="center"><img src="docs/images/dashboard.jpg" alt="The simulated flights dashboard with flight RA 218" width="80%"></p>
 
 Options › **Open Demo Dashboards** opens three simulated, deliberately crowded pages: flights, a live match, and a market watchlist. Each runs a scripted scenario with matched variants A, B and C. Use the dark strip at the bottom of the page to start the scenario and set the time between key events. URL options: `?variant=B&step=20&autostart=1`, `jump=N` to show the page after its first N key events, and `tag=run7` to add a tag to the window title so `--watch run7` finds exactly that window. With a local model, use at least 20–30 seconds between key events so each one is read before the next.
 
@@ -134,9 +207,10 @@ Verified:
 - **Tests:** 74 core tests pass, including the alert rules, thresholds and Focus filter.
 - **Fast reads on saved screenshots:** the flight gate and status, and the market price and alert, were read correctly in about 0.15 s.
 - **Live run on the markets dashboard:** text reads committed changes in 0.17–0.23 s, including the alert trigger.
+- **Alerts in the recorded demo:** banners above full-screen TextEdit 0.3–0.7 s after a change was detected (Chrome kept drawing, see the note above); the ACME threshold flashed in the large view within 0.3 s.
 
 Not yet verified:
-- alerts in a live run over a full-screen app (the banner level and Space behaviour are set, but not yet watched on screen)
+- the alert sound and macOS notifications
 - the redesigned controls (Step away, Stop summary, History, bookmarks) in hands-on use
 - the camera thresholds in real lighting
 - multi-display placement
