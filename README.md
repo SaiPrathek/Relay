@@ -36,7 +36,19 @@ The first time:
 
 Click ☆ next to any change, in the large view, the recap or History, to save it. **History** lists every session, its changes and every snapshot Relay read, with a comparison against the state some seconds earlier.
 
-**Focus** (Options › Set Focus…) tells the model what matters on a busy page, for example “Flight RA 218”.
+**Focus** (Options › Set Focus…) tells the model what matters on a busy page, for example “Flight RA 218”. With a Focus set, lines that do not name it (another flight boarding) are kept as routine and never alert. A Focus with a number and a direction, such as “Bitcoin above $44,250”, “ACME crossing 185” or “NVDA below 120”, sets a threshold: when a price on the page crosses it, Relay raises a needs-action alert. This is how alerts work on real quote pages such as Google Finance, where every other change is a routine tick.
+
+## Alerts while you work elsewhere
+
+While Relay records and you are in another app, full screen included, it tells you about changes that matter instead of waiting for you to look:
+
+| Change | What you get |
+|---|---|
+| **Needs action** (boarding, alert triggered, test failed) | A banner at the top of the screen you are on, above full-screen apps, with a sound. It stays until you click **Open** (brings the watched app forward), **Save ☆** or ✕. |
+| **Important** (status, score, gate) | A smaller toast with no sound, which hides itself after 6 seconds. |
+| **Routine** | No pop-up. The toolbar shows a **N new** badge, coloured by the most important change you have not seen. |
+
+Relay can only alert on what the watched app keeps drawing. A full-screen app puts the watched window on a hidden Space, and Chrome then stops drawing it. To follow a Chrome page while you work in full screen, start Chrome with `--disable-backgrounding-occluded-windows --disable-renderer-backgrounding`. Nothing pops up while the watched window is in front, since you can see it change. Changes that arrive within 4 seconds join the alert already showing, and the same change is not alerted twice within a minute. With the large view up, the new change flashes there and a sound plays, for when you have stepped away from the desk. Opening the watched window, the large view, the recap or clicking the badge counts as seen. Settings › **Alerts while you work elsewhere** sets the level (important and action, action only, or off), the sound, and optional macOS notifications, which also reach Notification Center and the lock screen. VoiceOver reads each alert.
 
 ## Demo dashboards
 
@@ -67,20 +79,64 @@ The design history, measurements and ideas for the report are in [docs/research]
 
 ## Project layout
 
-- `Sources/RelayCore` — history with the 30-second rolling buffer, recap, attention switching with debounce and manual hold, the change gate, change detection, and the Ollama and Claude request/response contracts. No UI; fully unit-tested.
-- `Sources/relay-read` — command-line tool for testing screen reading on image files.
-- `Sources/Relay` — the app: floating bar, window picker, ScreenCaptureKit capture, Claude call, camera presence, monitoring view, recap, settings, study console, and the global shortcut.
-- `Dashboards` — the simulated dashboards, bundled into the app.
-- `Tests/RelayCoreTests` — `swift test`.
+Relay is a Swift package (`Package.swift`) with four targets. Logic that can be tested without a screen lives in `RelayCore`; the app target holds everything that touches macOS.
+
+```
+Relay/
+├── Package.swift          targets: RelayCore, Relay (app), relay-read (CLI), RelayCoreTests
+├── Makefile               make test | build | app | install | deploy | read
+├── Sources/
+│   ├── RelayCore/         pure logic, no UI, unit-tested
+│   ├── Relay/             the macOS app
+│   └── relay-read/        command-line check of the reading pipeline on screenshots
+├── Tests/RelayCoreTests/  all unit tests, in one file (see Development)
+├── Dashboards/            simulated flights, sports and markets pages, bundled into the app
+├── Resources/             Info.plist and app icon
+├── scripts/               build-app.sh, install.sh, icon and demo helpers
+└── docs/research/         design log (LOG.md), architecture and ideas for the report
+```
+
+**`Sources/RelayCore`** (pipeline order):
+
+| File | Role |
+|---|---|
+| `FrameTrigger.swift` | Decides when to read the window: settle time, noise, regions of known fields, heartbeat. |
+| `ChangeGate.swift` | Skips model reads when the window looks the same as last time. |
+| `ScreenReading.swift`, `LocalReading.swift` | Prompt and response formats for Claude and for Ollama on this Mac. |
+| `TextReader.swift`, `Layout.swift` | On-device text recognition, and where each model-read fact sits on screen, for 0.2 s re-reads. |
+| `ScreenTextLog.swift` | A record of every line that appeared, so briefly shown text (errors, warnings) is not missed. |
+| `SnapshotStore.swift` | Commits a reading only after agreeing reads; keeps the snapshot history. |
+| `ChangeDetector.swift`, `DeltaEngine.swift` | Turns two snapshots into rated changes (routine, important, needs action), and what each field was before. |
+| `Timeline.swift` | Changes for one window, with the 30-second rolling buffer before tracking starts. |
+| `Threshold.swift` | Price thresholds from Focus (“above $185”) and the Focus filter for on-screen lines. |
+| `AlertPolicy.swift` | Whether a change interrupts the user, and how: banner, toast or large-view flash; deduplication and bursts. |
+| `Attention.swift`, `PresenceSmoother.swift` | Switching between the window and the large view: manual, or camera with smoothing, debounce and manual hold. |
+| `Recap.swift` | What changed while you were away, shown when you come back. |
+
+**`Sources/Relay`** (the app):
+
+| File | Role |
+|---|---|
+| `main.swift`, `AppDelegate.swift` | Starts the app; owns the toolbar, large view, recap and alert panels, windows, menus and demo hooks. |
+| `AppModel.swift` | Runs the pipeline for the watched window and connects it to the views, sessions, alerts and study log. |
+| `WindowStream.swift`, `ScreenWatcher.swift` | ScreenCaptureKit capture of the chosen window; which window is in front. |
+| `ScreenReader.swift` | Calls the vision model (Ollama or Claude). |
+| `ControlBarView.swift` | The floating toolbar, including the unseen-changes badge. |
+| `MonitorView.swift`, `RecapView.swift`, `AlertView.swift` | The large view, the recap, and the alert banner/toast. |
+| `HistoryView.swift`, `SessionStore.swift` | Saved sessions, bookmarks and export. |
+| `CameraPresence.swift`, `HotKey.swift` | Camera-based presence and the ⌥⇧R shortcut. |
+| `Settings.swift`, `SettingsView.swift` | Preferences and the Keychain-stored API key. |
+| `StudyLog.swift`, `StudyView.swift`, `Diagnostics.swift` | Study console and logs. |
 
 ## Status
 
 Verified:
-- **Tests:** 52 core tests pass.
+- **Tests:** 74 core tests pass, including the alert rules, thresholds and Focus filter.
 - **Fast reads on saved screenshots:** the flight gate and status, and the market price and alert, were read correctly in about 0.15 s.
 - **Live run on the markets dashboard:** text reads committed changes in 0.17–0.23 s, including the alert trigger.
 
 Not yet verified:
+- alerts in a live run over a full-screen app (the banner level and Space behaviour are set, but not yet watched on screen)
 - the redesigned controls (Step away, Stop summary, History, bookmarks) in hands-on use
 - the camera thresholds in real lighting
 - multi-display placement

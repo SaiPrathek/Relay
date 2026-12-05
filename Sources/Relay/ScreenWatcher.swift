@@ -20,6 +20,52 @@ struct WatchTarget: Equatable {
         frame = window.frame
     }
 
+    /// The frontmost ordinary window on the current Space, ignoring Relay's own panels.
+    private static func frontWindow() -> [String: Any]? {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] ?? []
+        let me = ProcessInfo.processInfo.processIdentifier
+        return list.first {
+            ($0[kCGWindowLayer as String] as? Int) == 0 && ($0[kCGWindowOwnerPID as String] as? Int32) != me
+        }
+    }
+
+    /// The watched window is in front, so the user can see it change. Apps such as
+    /// Chrome draw parts of one window (the tab strip, the toolbar) as separate windows
+    /// above it, so windows of the same app in front of it do not count as covering it.
+    var isFrontmost: Bool {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] ?? []
+        let me = ProcessInfo.processInfo.processIdentifier
+        let normal = list.filter {
+            ($0[kCGWindowLayer as String] as? Int) == 0 && ($0[kCGWindowOwnerPID as String] as? Int32) != me
+        }
+        guard let mine = normal.first(where: { ($0[kCGWindowNumber as String] as? CGWindowID) == windowID }),
+              let pid = mine[kCGWindowOwnerPID as String] as? Int32 else { return false }
+        for w in normal {
+            if (w[kCGWindowNumber as String] as? CGWindowID) == windowID { return true }
+            if (w[kCGWindowOwnerPID as String] as? Int32) != pid { return false }
+        }
+        return false
+    }
+
+    /// The process that owns a window, on any Space.
+    static func ownerPID(of windowID: CGWindowID) -> pid_t? {
+        let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], windowID) as? [[String: Any]] ?? []
+        return list.first?[kCGWindowOwnerPID as String] as? pid_t
+    }
+
+    /// The app in front and whether its window fills the screen, for the study log.
+    static func frontmostDescription() -> String {
+        guard let w = frontWindow() else { return "none" }
+        let app = w[kCGWindowOwnerName as String] as? String ?? "?"
+        var full = false
+        if let dict = w[kCGWindowBounds as String] as? NSDictionary, let rect = CGRect(dictionaryRepresentation: dict) {
+            full = NSScreen.screens.contains { abs($0.frame.width - rect.width) < 2 && abs($0.frame.height - rect.height) < 2 }
+        }
+        return full ? "\(app) (full screen)" : app
+    }
+
     /// The same rectangle in AppKit screen coordinates (bottom-left origin).
     var appKitFrame: NSRect {
         let primaryHeight = NSScreen.screens.first?.frame.height ?? 0

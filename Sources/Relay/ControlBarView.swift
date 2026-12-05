@@ -129,10 +129,24 @@ struct ControlBarView: View {
                     Text(statusDetail).font(.system(size: 10)).foregroundStyle(.secondary)
                 }
                 if model.reading { ProgressView().controlSize(.mini).help("The model is reading the window") }
+                if model.alerts.unseen > 0 { unseenBadge }
             }
             .frame(minWidth: 140, alignment: .leading)
             .padding(.horizontal, 6)
         }
+    }
+
+    /// Changes that arrived while the user was in another app, coloured by the most important.
+    private var unseenBadge: some View {
+        let top = model.alerts.unseenTop ?? .normal
+        return Button { model.markAlertsSeen("badge") } label: {
+            Text("\(model.alerts.unseen) new").font(.system(size: 10, weight: .bold)).monospacedDigit()
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(Capsule().fill(Palette.color(top).opacity(top == .normal ? 0.35 : 0.9)))
+                .foregroundStyle(top == .normal ? Color.primary : Color.black)
+        }
+        .buttonStyle(.plain)
+        .help("Changes you have not seen since you left the window. Click to clear.")
     }
 
     private var statusColor: Color {

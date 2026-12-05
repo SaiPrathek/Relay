@@ -2,6 +2,7 @@ import AppKit
 import RelayCore
 import ScreenCaptureKit
 import SwiftUI
+import UserNotifications
 
 /// A borderless panel that floats above other apps without taking focus from them.
 final class FloatingPanel: NSPanel {
@@ -32,6 +33,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var historyWindow: NSWindow?
     private var summaryWindow: NSWindow?
     private var hotKey: HotKey?
+    private var alertPanel: FloatingPanel?
+    private let alertState = AlertState()
+    private var alertHide: Task<Void, Never>?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMainMenu()
@@ -55,12 +59,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let present = (note.object as? String) != "away"
             MainActor.assumeIsolated { self?.model.simulatePresence(present) }
         }
+        // Demo hook for recording the demo video: "history", "settings", "study", "stop",
+        // "bookmark" (saves the newest change), "mode-manual", "close" (closes Relay's windows).
+        DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("edu.cse518.relay.show"), object: nil, queue: .main) { [weak self] note in
+            let what = note.object as? String ?? ""
+            MainActor.assumeIsolated { self?.demoShow(what) }
+        }
+        // Demo hook: sets Focus, e.g. "Bitcoin above $44,250".
+        DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("edu.cse518.relay.focus"), object: nil, queue: .main) { [weak self] note in
+            let text = note.object as? String ?? ""
+            MainActor.assumeIsolated {
+                self?.model.focus = text
+                self?.model.study.log("focus", text)
+            }
+        }
         model.onMonitoringChanged = { [weak self] on in self?.setMonitorVisible(on) }
         model.onRecapChanged = { [weak self] recap in self?.showRecap(recap) }
         model.onTargetFrameChanged = { [weak self] in self?.positionOverlays() }
         model.onSessionEnded = { [weak self] summary in self?.showSummary(summary) }
+        model.onAlert = { [weak self] update, decision in self?.alert(update, decision) }
+        model.onAlertsSeen = { [weak self] in self?.hideAlert() }
+        if Bundle.main.bundleIdentifier != nil { UNUserNotificationCenter.current().delegate = self }
         checkScreenPermission()
         watchFromLaunchArguments()
+    }
+
+    private func demoShow(_ what: String) {
+        switch what {
+        case "history": showHistory()
+        case "settings": showSettings()
+        case "study": showStudy()
+        case "stop": model.stop()
+        case "bookmark": if let last = model.timeline.updates.last { model.toggleBookmark(last) }
+        case "mode-manual": model.setMode(.manual)
+        case "close":
+            for w in [settingsWindow, studyWindow, historyWindow, summaryWindow] { w?.close() }
+        default: break
+        }
     }
 
     /// `open -a Relay --args --watch "SkyPort"` starts recording the first window whose
@@ -313,6 +350,100 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    // MARK: Alerts
+
+    /// Above full-screen apps and the toolbar; joins every Space without taking focus.
+    private static let alertLevel = NSWindow.Level.popUpMenu
+    private static let toastSeconds: Double = 6
+
+    private func alert(_ update: RelayUpdate, _ decision: AlertDecision) {
+        if decision.sound {
+            NSSound(named: update.importance == .action ? "Glass" : "Tink")?.play()
+        }
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
+            .announcement: "Relay: \(update.title)",
+            .priority: NSAccessibilityPriorityLevel.high.rawValue,
+        ])
+        if model.settings.alertNotifications, !decision.coalesced { postNotification(update) }
+        // With the large view up the change flashes there (MonitorView); no panel.
+        guard decision.style != .inView else { return }
+        let showing = alertPanel?.isVisible == true
+        alertState.appName = model.target?.appName ?? "window"
+        alertState.bundleID = model.target?.bundleID
+        alertState.add(update, style: decision.style, replacing: !showing)
+        if alertPanel == nil {
+            let panel = FloatingPanel(level: Self.alertLevel)
+            let host = NSHostingController(rootView: AlertView(
+                state: alertState, sessions: model.sessions,
+                onOpen: { [weak self] in self?.openWatchedWindow() },
+                onBookmark: { [weak self] update in self?.model.toggleBookmark(update) },
+                onDismiss: { [weak self] in
+                    self?.model.study.log("alert-dismissed")
+                    self?.hideAlert()
+                }))
+            host.sizingOptions = .preferredContentSize
+            panel.contentViewController = host
+            alertPanel = panel
+        }
+        positionAlert()
+        alertPanel?.orderFrontRegardless()
+        // A toast hides itself; a banner waits for the user.
+        alertHide?.cancel()
+        if alertState.style == .toast {
+            alertHide = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(Self.toastSeconds))
+                guard !Task.isCancelled else { return }
+                self?.model.study.log("alert-expired")
+                self?.hideAlert()
+            }
+        }
+    }
+
+    /// Top centre of the screen the pointer is on, where the user is working.
+    private func positionAlert() {
+        guard let panel = alertPanel, let view = panel.contentViewController?.view else { return }
+        view.layoutSubtreeIfNeeded()
+        let size = view.fittingSize
+        let mouse = NSEvent.mouseLocation
+        guard let visible = (NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main)?.visibleFrame else { return }
+        panel.setFrame(NSRect(x: visible.midX - size.width / 2, y: visible.maxY - size.height - 12,
+                              width: size.width, height: size.height), display: true)
+    }
+
+    private func hideAlert() {
+        alertHide?.cancel()
+        alertHide = nil
+        alertPanel?.orderOut(nil)
+        alertState.items = []
+    }
+
+    /// Open on the alert: brings the watched app forward, where the change is.
+    private func openWatchedWindow() {
+        model.study.log("alert-opened")
+        // By the owner of the watched window: two copies of an app (two Chrome
+        // profiles) share a bundle identifier.
+        if let pid = model.target.flatMap({ WatchTarget.ownerPID(of: $0.windowID) }),
+           let app = NSRunningApplication(processIdentifier: pid) {
+            app.activate()
+        } else if let id = model.target?.bundleID,
+                  let app = NSRunningApplication.runningApplications(withBundleIdentifier: id).first {
+            app.activate()
+        }
+        model.markAlertsSeen("alert")
+    }
+
+    private func postNotification(_ update: RelayUpdate) {
+        guard Bundle.main.bundleIdentifier != nil else { return }
+        let content = UNMutableNotificationContent()
+        content.title = (update.importance == .action ? "Needs action · " : "Important · ") + (model.target?.appName ?? "Relay")
+        content.body = update.detail.isEmpty ? update.title : "\(update.title)\n\(update.detail)"
+        // Relay plays its own sound.
+        content.sound = nil
+        content.interruptionLevel = update.importance == .action ? .timeSensitive : .active
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: update.id.uuidString,
+                                                                    content: content, trigger: nil))
+    }
+
     // MARK: Windows
 
     private func showSettings() {
@@ -383,6 +514,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func present(_ window: NSWindow) {
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
+        // macOS may refuse to activate Relay when another app is in front (for example
+        // when History opens from a shortcut or the session ends on its own), which
+        // would leave the window behind that app.
+        window.orderFrontRegardless()
     }
 
     private func installMainMenu() {
@@ -418,5 +553,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         windowItem.submenu = windowMenu
         main.addItem(windowItem)
         NSApp.mainMenu = main
+    }
+}
+
+extension AppDelegate: UNUserNotificationCenterDelegate {
+    /// Relay is often the active app while it records, so show notifications anyway.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                            withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .list])
+    }
+
+    /// Clicking a notification opens the watched app, like Open on the banner.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                            withCompletionHandler completionHandler: @escaping () -> Void) {
+        Task { @MainActor in
+            self.openWatchedWindow()
+            completionHandler()
+        }
     }
 }

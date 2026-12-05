@@ -687,3 +687,136 @@ private func box(_ text: String, _ x: Double, _ y: Double, _ w: Double = 0.05, _
         #expect(!ScreenReading.userText(windowTitle: "Claude", previous: nil).contains("appeared"))
     }
 }
+
+@Suite struct AlertPolicyTests {
+    let away = AlertContext(monitoring: false, watchingWindow: false)
+
+    func update(_ title: String, _ importance: Importance, field: String? = nil, _ t: TimeInterval = 0) -> RelayUpdate {
+        RelayUpdate(at: at(t), title: title, importance: importance, field: field)
+    }
+
+    @Test func actionBannersAndImportantToastsWhileWorkingElsewhere() {
+        var p = AlertPolicy()
+        let gate = p.consider(update("Gate changed to B12", .action, field: "Gate"), context: away, now: at(0))
+        #expect(gate == AlertDecision(style: .banner, sound: true, coalesced: false))
+        let delay = p.consider(update("Delayed 20 min", .important, field: "Status"), context: away, now: at(10))
+        #expect(delay == AlertDecision(style: .toast, sound: false, coalesced: false))
+        #expect(p.consider(update("Price 184.10", .normal), context: away, now: at(20)) == nil)
+        #expect(p.unseen == 3 && p.unseenTop == .action)
+    }
+
+    @Test func quietWhileLookingAtTheWindow() {
+        var p = AlertPolicy()
+        let looking = AlertContext(monitoring: false, watchingWindow: true)
+        #expect(p.consider(update("Gate changed", .action), context: looking, now: at(0)) == nil)
+        #expect(p.unseen == 0)
+    }
+
+    @Test func largeViewFlashesWithSound() {
+        var p = AlertPolicy()
+        let monitoring = AlertContext(monitoring: true, watchingWindow: false)
+        let d = p.consider(update("Red card", .important), context: monitoring, now: at(0))
+        #expect(d == AlertDecision(style: .inView, sound: true, coalesced: false))
+        #expect(p.unseen == 0)
+    }
+
+    @Test func thresholdAndOff() {
+        var p = AlertPolicy(threshold: .action)
+        #expect(p.consider(update("Delayed", .important), context: away, now: at(0)) == nil)
+        #expect(p.consider(update("Cancelled", .action), context: away, now: at(1))?.style == .banner)
+        p.threshold = .off
+        #expect(p.consider(update("Boarding", .action), context: away, now: at(30)) == nil)
+        #expect(p.unseen == 3)
+    }
+
+    /// From LOG I-30: duplicate labels re-raised one needs-action change 8 times in 3 minutes.
+    @Test func sameChangeAlertsOncePerMinute() {
+        var p = AlertPolicy()
+        let gate = update("Gate changed to B12", .action, field: "Gate")
+        #expect(p.consider(gate, context: away, now: at(0)) != nil)
+        #expect(p.consider(gate, context: away, now: at(20)) == nil)
+        #expect(p.consider(gate, context: away, now: at(70)) != nil)
+    }
+
+    @Test func burstJoinsTheShowingAlert() {
+        var p = AlertPolicy()
+        _ = p.consider(update("Half time", .important), context: away, now: at(0))
+        let second = p.consider(update("Red card", .action), context: away, now: at(2))
+        #expect(second == AlertDecision(style: .banner, sound: false, coalesced: true))
+        #expect(p.consider(update("Goal", .important), context: away, now: at(10))?.coalesced == false)
+    }
+
+    @Test func seenClearsTheBadge() {
+        var p = AlertPolicy()
+        _ = p.consider(update("Delayed", .important), context: away, now: at(0))
+        p.markSeen()
+        #expect(p.unseen == 0 && p.unseenTop == nil)
+    }
+}
+
+@Suite struct ThresholdTests {
+    func snap(_ price: String, _ change: String = "-2.38%") -> Snapshot {
+        Snapshot(headline: "Bitcoin", fields: [StatusField(label: "Change", value: change),
+                                               StatusField(label: "Price", value: price)], at: at(0))
+    }
+
+    @Test func parsesFocus() {
+        #expect(Threshold.parse("Bitcoin above $44,250") == Threshold(direction: .above, value: 44250))
+        #expect(Threshold.parse("NVDA below 120.5") == Threshold(direction: .below, value: 120.5))
+        #expect(Threshold.parse("ACME crossing $185")?.direction == .crossing)
+        #expect(Threshold.parse("Flight RA 218") == nil)
+    }
+
+    @Test func numbersSkipPercentages() {
+        #expect(Threshold.number(in: "44,199.56 USD") == 44199.56)
+        #expect(Threshold.number(in: "-2.38%") == nil)
+    }
+
+    @Test func crossingRaisesOneActionChange() throws {
+        let t = try #require(Threshold.parse("Bitcoin above $44,250"))
+        #expect(t.check(previous: snap("44,199.56"), current: snap("44,230.00"), at: at(1)) == nil)
+        let hit = try #require(t.check(previous: snap("44,230.00"), current: snap("44,262.10"), at: at(2)))
+        #expect(hit.importance == .action && hit.title == "Price rose above 44,250")
+        #expect(t.check(previous: snap("44,262.10"), current: snap("44,300.00"), at: at(3)) == nil)
+        #expect(t.check(previous: nil, current: snap("44,300.00"), at: at(3)) == nil)
+    }
+
+    @Test func belowAndCrossing() throws {
+        let below = try #require(Threshold.parse("below 44,000"))
+        #expect(below.check(previous: snap("44,010"), current: snap("43,990"), at: at(1)) != nil)
+        let cross = try #require(Threshold.parse("crossing 44,000"))
+        #expect(cross.check(previous: snap("43,990"), current: snap("44,010"), at: at(1)) != nil)
+    }
+}
+
+@Suite struct FocusFilterTests {
+    @Test func otherFlightsBoardingBecomeRoutine() {
+        let other = RelayUpdate(at: at(0), title: "22:41:07 AA 1604 to Charlotte CLT: boarding.", importance: .action)
+        let mine = RelayUpdate(at: at(0), title: "22:44:10 RA 218 boarding at gate B18", importance: .action)
+        #expect(FocusFilter.applies(other, focus: "Flight RA 218").importance == .normal)
+        #expect(FocusFilter.applies(mine, focus: "Flight RA 218").importance == .action)
+        #expect(FocusFilter.applies(other, focus: "").importance == .action)
+        #expect(FocusFilter.keys("ACME above $185") == ["185"])
+        let status = RelayUpdate(at: at(0), title: "Boarding", importance: .action)
+        #expect(FocusFilter.applies(status, focus: "Flight RA 218").importance == .action)
+        let log = RelayUpdate(at: at(0), title: "[15:48:10] ERROR: TEST FAILED Refund", importance: .action)
+        #expect(FocusFilter.applies(log, focus: "Flight RA 218").importance == .action)
+    }
+}
+
+@Suite struct NegationTests {
+    /// From the demo run: the model's headline "Alert not triggered" was rated needs action.
+    @Test func notTriggeredIsNotAction() {
+        #expect(ChangeDetector.importance(label: "Alert", value: "above $185.00 · not triggered") == .important)
+        #expect(ChangeDetector.importance(label: "Alert", value: "TRIGGERED — crossed above") == .action)
+    }
+}
+
+@Suite struct HeadlineNegationTests {
+    @Test func headlineNotTriggeredIsNotAction() {
+        let before = Snapshot(headline: "ACME · $185.20 · Alert triggered earlier, now below", fields: [], at: at(0))
+        let after = Snapshot(headline: "ACME · $184.70 · Alert not triggered", fields: [], at: at(1))
+        let ups = ChangeDetector.updates(previous: before, current: after, described: [], at: at(1))
+        #expect(!ups.contains { $0.importance == .action })
+    }
+}

@@ -105,7 +105,8 @@ struct MonitorView: View {
     }
 
     private func hero(_ main: RelayUpdate?, now: Date, big: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let flashing = model.flash.map { now.timeIntervalSince($0.at) < 6 } ?? false
+        return VStack(alignment: .leading, spacing: 8) {
             if let main {
                 HStack(spacing: 8) {
                     Text(label(main.importance)).font(.system(size: 12, weight: .bold)).tracking(1)
@@ -123,6 +124,9 @@ struct MonitorView: View {
                 .foregroundStyle(main == nil ? Palette.ink : Palette.muted)
                 .lineLimit(2)
         }
+        .background(RoundedRectangle(cornerRadius: 14)
+            .fill(Palette.color(main?.importance ?? .important).opacity(flashing ? (Int(now.timeIntervalSince(model.flash!.at)) % 2 == 0 ? 0.35 : 0.15) : 0)).padding(-12))
+        .animation(.easeInOut(duration: 0.4), value: flashing)
     }
 
     private func label(_ importance: Importance) -> String {

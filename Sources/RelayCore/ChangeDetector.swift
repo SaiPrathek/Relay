@@ -41,7 +41,8 @@ public enum ChangeDetector {
         }
         // Action words that newly appear in the headline, such as "Alert triggered".
         let oldHeadline = previous.headline.lowercased(), newHeadline = current.headline.lowercased()
-        if actionWords.contains(where: { newHeadline.contains($0) && !oldHeadline.contains($0) }),
+        if importance(label: "", value: newHeadline) == .action,
+           actionWords.contains(where: { newHeadline.contains($0) && !oldHeadline.contains($0) }),
            !changed.contains(where: { $0.importance == .action }) {
             return [RelayUpdate(at: date, title: current.headline,
                                 detail: changed.map(describe).joined(separator: " · "), importance: .action)]
@@ -74,7 +75,9 @@ public enum ChangeDetector {
 
     static func importance(label: String, value: String) -> Importance {
         let v = value.lowercased()
-        if actionWords.contains(where: v.contains) { return .action }
+        // "Alert not triggered" and "no approval needed" are not calls to act.
+        let negated = ["not ", "no ", "un"].contains { neg in actionWords.contains { v.contains(neg + $0) } }
+        if !negated, actionWords.contains(where: v.contains) { return .action }
         let words = v.split { !$0.isLetter }.map(String.init)
         if words.contains(where: failureWords.contains) { return .action }
         if let first = words.first, finishedWords.contains(first) { return .action }

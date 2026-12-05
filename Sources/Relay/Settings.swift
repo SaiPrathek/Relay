@@ -1,6 +1,7 @@
 import Foundation
 import RelayCore
 import Security
+import UserNotifications
 
 /// Stores the Anthropic API key in the login keychain, never in files or defaults.
 enum Keychain {
@@ -86,6 +87,22 @@ final class Settings: ObservableObject {
     /// keep drawing it (see docs/research/LOG.md I-18).
     @Published var keepWindowLive: Bool { didSet { defaults.set(keepWindowLive, forKey: "keepWindowLive") } }
 
+    // MARK: Alerts
+
+    /// Which changes raise an alert while the user works in another app.
+    @Published var alertThreshold: AlertThreshold { didSet { defaults.set(alertThreshold.rawValue, forKey: "alertThreshold") } }
+    /// A sound with needs-action banners, and with alerts while the large view is up.
+    @Published var alertSound: Bool { didSet { defaults.set(alertSound, forKey: "alertSound") } }
+    /// Also post macOS notifications, which reach a locked screen and Notification Center.
+    @Published var alertNotifications: Bool {
+        didSet {
+            defaults.set(alertNotifications, forKey: "alertNotifications")
+            if alertNotifications, Bundle.main.bundleIdentifier != nil {
+                UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+            }
+        }
+    }
+
     static let sampleRates: [Double] = [0.2, 0.5, 1, 2, 4]
 
     var triggerConfig: FrameTrigger.Config {
@@ -112,6 +129,9 @@ final class Settings: ObservableObject {
         lookback = Lookback(seconds: number("lookback", 30))
         keepWindowLive = d.object(forKey: "keepWindowLive") == nil ? true : d.bool(forKey: "keepWindowLive")
         minImportance = defaults.string(forKey: "minImportance").flatMap(Importance.init(rawValue:)) ?? .normal
+        alertThreshold = d.string(forKey: "alertThreshold").flatMap(AlertThreshold.init(rawValue:)) ?? .important
+        alertSound = d.object(forKey: "alertSound") == nil ? true : d.bool(forKey: "alertSound")
+        alertNotifications = d.bool(forKey: "alertNotifications")
         hasAPIKey = apiKey() != nil
     }
 
@@ -121,6 +141,7 @@ final class Settings: ObservableObject {
             "backend": backend.rawValue, "model": activeModel,
             "sampleRate": "\(sampleRate)", "settle": "\(settle)", "requiredReads": "\(requiredReads)",
             "modelInterval": "\(modelInterval)", "heartbeat": "\(heartbeat)", "lookback": "\(lookback.seconds)",
+            "alerts": alertThreshold.rawValue,
         ]
     }
 
