@@ -66,6 +66,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let what = note.object as? String ?? ""
             MainActor.assumeIsolated { self?.demoShow(what) }
         }
+        // Study hook: "P03|manual" sets the Study Console's participant and condition and
+        // logs a researcher session-start, so block scripts cannot leave the defaults in place.
+        DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("edu.cse518.relay.study"), object: nil, queue: .main) { [weak self] note in
+            let parts = (note.object as? String ?? "").split(separator: "|").map(String.init)
+            MainActor.assumeIsolated {
+                guard let self, parts.count == 2, StudyLog.conditions.contains(parts[1]) else { return }
+                self.model.study.participant = parts[0]
+                self.model.study.condition = parts[1]
+                self.model.study.log("session-start", "block script", source: "researcher")
+            }
+        }
         // Demo hook: sets Focus, e.g. "Bitcoin above $44,250".
         DistributedNotificationCenter.default().addObserver(
             forName: Notification.Name("edu.cse518.relay.focus"), object: nil, queue: .main) { [weak self] note in
