@@ -208,10 +208,17 @@ Verified:
 - **Fast reads on saved screenshots:** the flight gate and status, and the market price and alert, were read correctly in about 0.15 s.
 - **Live run on the markets dashboard:** text reads committed changes in 0.17–0.23 s, including the alert trigger.
 - **Alerts in the recorded demo:** banners above full-screen TextEdit 0.3–0.7 s after a change was detected (Chrome kept drawing, see the note above); the ACME threshold flashed in the large view within 0.3 s.
+- **Study shortcut:** ⌥⇧N logged Noticed update from a real key press while another app was in front.
+
+User study (December 2026, 4 participants, within subjects):
+- Each participant typed in a full-screen editor while following a flight on the flights dashboard, once with alerts off (baseline, checking the page themselves) and once with Relay's alerts on. Order alternated, and each condition used a different flight with 5 changes 30 s apart.
+- **Time to notice a change:** mean 8.1 s (SD 2.3) at baseline and 6.4 s (SD 3.2) with Relay. Three of four participants were faster with Relay. A paired t-test found no significant difference, t(3) = 0.67, p = .55.
+- **Changes noticed:** 20 of 20 at baseline and 18 of 20 with Relay. Both misses were changes Relay did not alert in time: an early change made before the first model reading had located the flight's fields, and a gate change reported about 44 s late.
+- With alerts on, participants relied on them and also responded to false alarms. Details are in `docs/research/LOG.md` (I-34, I-35).
 
 Not yet verified:
 - the alert sound and macOS notifications
 - the redesigned controls (Step away, Stop summary, History, bookmarks) in hands-on use
-- the camera thresholds in real lighting
+- the camera thresholds in real lighting, and camera switching with participants
 - multi-display placement
 - whether Chrome keeps drawing a window while Relay's large view covers it
