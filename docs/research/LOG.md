@@ -823,3 +823,30 @@ Guards against alert fatigue: nothing while the watched window is the frontmost 
 - **A window on a hidden Space is not drawn.** With TextEdit full screen on its own Space, Chrome stopped drawing the dashboard: Relay received no frames from 04:25:36 until full screen ended, so nothing could be alerted. The first take's banner came from one model reading that happened just in time. Chrome launched with `--disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling` keeps drawing: Boarding and Final call then raised banners over full-screen TextEdit 0.7 s and 0.3 s after they appeared. This is the main limit of alerts in full-screen mode, and the report should state it: Relay can only alert on what the watched app keeps drawing.
 - **Several stacked windows of the same app** (old dashboard windows at the same position, with Stage Manager on) also left the watched window undrawn.
 - The Focus filter muted RA 218's own bare "Boarding" status cell. It now mutes only lines that name another identifier (a code like B6 or a number of three or more digits). Open on the banner now activates the process that owns the watched window, since two Chrome profiles share a bundle identifier.
+
+## I-34 · A keyboard shortcut for the researcher's "Noticed update" (2026-12-08)
+
+**Problem.** The study runs on one laptop. When the tester said "changed", the researcher switched from the tester's full-screen TextEdit to the Study Console to click Noticed update. That added the switch time to every time to notice, and if Chrome was in front at the moment of a change, Relay treated the page as watched and raised no alert. In P01's Relay block (rerun, 22:14 local) the alert log recorded the front app as Claude three times and Chrome once, never TextEdit, and the important gate change at 03:15:10Z raised no banner for that reason.
+
+**Tried / Outcome.** A global shortcut, Option+Shift+N, logs `noticed-update` (detail "hotkey", source researcher) from any app, including full-screen ones, and plays a soft tick. `HotKey` now registers several Carbon hot keys behind one handler that dispatches on the hot-key ID; Option+Shift+R is unchanged.
+
+**Evidence.** A real key press logged two TEST noticed-update entries at 03:25:16Z and 03:25:19Z. A key event synthesized by a script was not delivered (the script has no Accessibility permission), so this needed a physical press.
+
+**Not verified.** Whether the tick is audible to the tester and cues them; whether the shortcut steals the keystroke from TextEdit (expected for registered hot keys).
+
+**For the paper.** The researcher's own instrumentation can bias the measures it records: switching screens both delays the ground-truth mark and changes what the system under test sees. P01's times carry this caveat; P02 onwards use the shortcut.
+
+## I-35 · User study rerun: four testers, baseline vs Relay alerts (2026-12-08)
+
+**Setup.** Within subjects, 4 testers (P01–P04), order balanced (P01, P03 baseline first; P02, P04 Relay first), flights dashboard variants A/B (RA 218 / RA 426), 5 key changes 30 s apart (Delayed, Gate change, Boarding, Final call, Departed). Testers typed full screen (P01 TextEdit, P02–P04 Notes). Baseline: alerts off, the tester swiped to the browser to check. Relay: alerts at "important". The researcher marked each spoken "changed" (P01 by switching to the Study Console, P02–P04 with Option+Shift+N, I-34). Local model qwen3.5:9b, nothing compiling. Analysis: `Project/Study/analysis/analyse.py` → `events.csv`.
+
+**Method.** True change times come from the dashboard schedule, anchored on the page's "Finished … HH:MM:SS" line (every block finished 181–182 s after the block script started it). A press counts for the latest change before it if that change is unmatched and the next change has not happened (Departed: within 30 s). Times have 1 s resolution.
+
+**Evidence.**
+- Mean time to notice per tester, baseline → Relay: P01 10.6 → 6.2 s, P02 9.6 → 3.0 s, P03 6.0 → 10.8 s, P04 6.2 → 5.8 s. Relay was faster for 3 of 4.
+- Condition means: baseline 8.1 s (SD 2.3), Relay 6.4 s (SD 3.2). Paired t-test (within subjects): t(3) = 0.67, p = 0.553, not significant.
+- Changes noticed: baseline 20/20, Relay 18/20. Both Relay misses were changes Relay itself did not alert in time (P02's Delayed, before the first model read had located the fields; P03's gate change, reported by the model ~44 s late, the I-33 problem).
+
+**Caveats.** n = 4, so the test has very little power; report it descriptively with the t-test as stated. P01's marks include the researcher's screen switch. A press can be credited to a change although a false alarm prompted it (P03's Delayed, 27 s). SUS answers are on paper and not yet entered.
+
+**For the paper.** Relay made 3 of 4 testers faster, but the difference is not significant with four testers, and testers relied on the alerts: what Relay missed, they missed.

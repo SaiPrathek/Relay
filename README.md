@@ -129,7 +129,7 @@ Options › **Open Demo Dashboards** opens three simulated, deliberately crowded
 
 ## Study console
 
-Options › **Study Console…** records the participant code, condition (baseline, manual, camera) and researcher marks: participant left or returned, noticed update, resumed monitoring, false switch, and answers. Relay also logs its own actions automatically: tracking, switches and their cause, overrides, recaps and how long they stayed open, and every update it detected. Entries are appended to `~/Library/Application Support/Relay/study.jsonl` and can be exported as JSON.
+Options › **Study Console…** records the participant code, condition (baseline, manual, camera) and researcher marks: participant left or returned, noticed update, resumed monitoring, false switch, and answers. During a study block the researcher can press ⌥⇧N in any app, full screen included, to mark Noticed update without switching away from the participant's app. Relay also logs its own actions automatically: tracking, switches and their cause, overrides, recaps and how long they stayed open, and every update it detected. Entries are appended to `~/Library/Application Support/Relay/study.jsonl` and can be exported as JSON.
 
 ## Reading the screen
 
@@ -197,7 +197,7 @@ Relay/
 | `ControlBarView.swift` | The floating toolbar, including the unseen-changes badge. |
 | `MonitorView.swift`, `RecapView.swift`, `AlertView.swift` | The large view, the recap, and the alert banner/toast. |
 | `HistoryView.swift`, `SessionStore.swift` | Saved sessions, bookmarks and export. |
-| `CameraPresence.swift`, `HotKey.swift` | Camera-based presence and the ⌥⇧R shortcut. |
+| `CameraPresence.swift`, `HotKey.swift` | Camera-based presence and the global shortcuts: ⌥⇧R (step away / I'm back) and ⌥⇧N (study: mark Noticed update). |
 | `Settings.swift`, `SettingsView.swift` | Preferences and the Keychain-stored API key. |
 | `StudyLog.swift`, `StudyView.swift`, `Diagnostics.swift` | Study console and logs. |
 

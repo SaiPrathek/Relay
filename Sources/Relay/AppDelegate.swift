@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import RelayCore
 import ScreenCaptureKit
 import SwiftUI
@@ -32,7 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var studyWindow: NSWindow?
     private var historyWindow: NSWindow?
     private var summaryWindow: NSWindow?
-    private var hotKey: HotKey?
+    private var hotKeys: [HotKey] = []
     private var alertPanel: FloatingPanel?
     private let alertState = AlertState()
     private var alertHide: Task<Void, Never>?
@@ -40,7 +41,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMainMenu()
         buildBar()
-        hotKey = HotKey { [weak self] in self?.model.toggleMonitoring() }
+        hotKeys = [
+            HotKey(key: kVK_ANSI_R, id: 1) { [weak self] in self?.model.toggleMonitoring() },
+            // Study: the researcher marks "Noticed update" while the tester's app stays in front
+            // (switching to the Study Console delayed the mark and put Chrome in front, which
+            // suppresses alerts). The tick confirms the mark without looking.
+            HotKey(key: kVK_ANSI_N, id: 2) { [weak self] in
+                self?.model.study.log("noticed-update", "hotkey", source: "researcher")
+                NSSound(named: "Tink")?.play()
+            },
+        ]
         // Developer hook for scripted tests: posting this distributed notification
         // presses Step away / I'm back.
         DistributedNotificationCenter.default().addObserver(

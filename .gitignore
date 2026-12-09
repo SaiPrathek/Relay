@@ -4,3 +4,5 @@ build/
 *.xcodeproj
 .swiftpm/
 tools/laya/.venv/
+CLAUDE.md
+.claude/
