@@ -847,6 +847,6 @@ Guards against alert fatigue: nothing while the watched window is the frontmost 
 - Condition means: baseline 8.1 s (SD 2.3), Relay 6.4 s (SD 3.2). Paired t-test (within subjects): t(3) = 0.67, p = 0.553, not significant.
 - Changes noticed: baseline 20/20, Relay 18/20. Both Relay misses were changes Relay itself did not alert in time (P02's Delayed, before the first model read had located the fields; P03's gate change, reported by the model ~44 s late, the I-33 problem).
 
-**Caveats.** n = 4, so the test has very little power; report it descriptively with the t-test as stated. P01's marks include the researcher's screen switch. A press can be credited to a change although a false alarm prompted it (P03's Delayed, 27 s). SUS answers are on paper and not yet entered.
+**Caveats.** n = 4, so the test has very little power; report it descriptively with the t-test as stated. P01's marks include the researcher's screen switch. A press can be credited to a change although a false alarm prompted it (P03's Delayed, 27 s).
 
 **For the paper.** Relay made 3 of 4 testers faster, but the difference is not significant with four testers, and testers relied on the alerts: what Relay missed, they missed.
